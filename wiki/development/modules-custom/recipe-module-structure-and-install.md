@@ -5,12 +5,12 @@ module: modules-custom
 edition: box
 status: verified
 provenance: mixed
-verified: "2026-09-15 / коробка: main 26.700, PHP 8.2 (грабли /local/modules/); 2026-06-20 / курс 43 (скелет)"
+verified: "2026-12-01 / стенд env-docker: main 26.1100 (ассеты из /local/modules/ — nginx internal); 2026-09-15 / коробка: main 26.700, PHP 8.2 (грабли /local/modules/); 2026-06-20 / курс 43 (скелет)"
 tags: [модуль, install, version, события, опции, агенты]
 sources: ["[[source-bxfw-course43-modules]]"]
 related: ["[[pattern-module-based-development-standard]]", "[[pattern-module-library-monorepo]]", "[[recipe-module-versioning-and-private-distribution]]", "[[concept-code-namespaces-and-autoloading]]", "[[recipe-d7-orm-event-subscription]]", "[[pattern-module-self-disabling-guard]]"]
 aliases: []
-updated: "2026-09-18"
+updated: "2026-12-01"
 ---
 
 # Структура модуля и установка
@@ -130,6 +130,7 @@ local/modules/vendor.module/
 | `RegisterModuleDependences` / `registerEventHandler` для D7-ORM-события | `MESSAGE_ID` в `b_module_to_module` — `VARCHAR(50)`, имена ORM-событий длиннее → запись усекается, обработчик молча не вызывается | `addEventHandler` в `include.php` + инжект `init.php` — [[recipe-d7-orm-event-subscription]] |
 | Свои классы в `DoInstall` сразу после `registerModule` | автозагрузчик из `include.php` ещё не подключён | сначала `Loader::includeModule($this->MODULE_ID)` |
 | `CModule::RegisterModule()` | старый API | `ModuleManager::registerModule()` |
+| CSS/JS по адресу внутри модуля: `Asset::addCss('/local/modules/<id>/assets/x.css')`, `getLocalPath('modules/…')` | nginx коробки отдаёт `/local/modules/` (и `/bitrix/modules/`) только внутренне: `location ~ (…\|local/modules\|…) { internal; }` (env-docker, `confs/nginx/inc/static.conf`) → браузер получает 404. «Работает», пока включено объединение CSS/JS: ядро читает файл с диска и склеивает его в `/bitrix/cache/` — выключили объединение, правка пропала | мелкое правило — встроить: `Asset::getInstance()->addString('<style>…</style>')`; файлы побольше — копировать при установке в `/local/js/<vendor>/…` (или `/local/css/…`) и подключать оттуда / расширением |
 
 Автозагрузчик для модуля в `/local/`:
 

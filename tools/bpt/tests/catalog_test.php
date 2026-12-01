@@ -171,7 +171,9 @@ test('Каталог: PHP-код запрещён', function () {
 
 test('Каталог: покрытие и вывод', function () {
     $c = Catalog::load();
-    assertSame(25, count($c->types()));   // 24 типа из корпуса + запрещённый CodeActivity
+    // 24 типа из корпуса + запрещённый CodeActivity + 2 штатных со стенда (выбор сотрудника, прерывание)
+    // + 4 действия модулей D16
+    assertSame(31, count($c->types()));
     assertTrue(str_contains($c->toMarkdown(), 'SetFieldActivity'), 'таблица содержит типы');
     assertTrue(str_contains($c->toMarkdown(), 'set_field'), 'таблица содержит алиасы');
 });

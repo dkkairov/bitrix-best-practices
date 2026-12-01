@@ -485,6 +485,113 @@ return [
             'observed' => 3,
         ],
 
+        // ---------------------------------------------------------- люди и ход процесса
+        // Ядро стенда (bizproc 26.1800.0, 2026-12-01): getuseractivity.php, terminateactivity.php
+        'GetUserActivity' => [
+            'alias'    => 'get_user',
+            'title'    => 'Выбор сотрудника',
+            'shape'    => 'leaf',
+            'props'    => [
+                // Константы USER_TYPE_* ядра; без модуля intranet ядро всегда берёт random
+                'UserType'             => ['type' => 'str', 'default' => 'random', 'options' => [
+                    'random' => 'случайный из списка', 'boss' => 'руководитель', 'sequent' => 'по очереди',
+                    'lead' => 'руководитель команды']],
+                // validateProperties: пустой список — ошибка импорта
+                'UserParameter'        => ['type' => 'list', 'required' => true,
+                    'note' => 'из кого выбирать: user_N, group_gN, поле документа'],
+                'ReserveUserParameter' => ['type' => 'list', 'default' => [], 'note' => 'резерв, если основной список пуст'],
+                'MaxLevel'             => ['type' => 'str', 'default' => '1', 'note' => 'для boss: сколько уровней вверх'],
+                'SkipAbsent'           => ['type' => 'yn', 'default' => 'N', 'note' => 'пропускать отсутствующих (график отсутствий)'],
+                'SkipAbsentReserve'    => ['type' => 'yn', 'default' => 'Y'],
+                'SkipTimeman'          => ['type' => 'yn', 'default' => 'N', 'note' => 'пропускать не начавших рабочий день'],
+                'SkipTimemanReserve'   => ['type' => 'yn', 'default' => 'N'],
+            ],
+            'returns'  => ['GetUser'],
+            // Ядро: getRandomUser берёт только активных; никого нет и резерва нет — GetUser = null
+            'note'     => 'выбирает активного сотрудника из списка; список пуст (пустая группа) и резерва нет —'
+                . ' результат GetUser пустой, процесс идёт дальше. Так проверяют «в группе никого нет» перед заданием',
+            'observed' => 0,
+        ],
+        'TerminateActivity' => [
+            'alias'    => 'terminate',
+            'title'    => 'Прерывание процесса',
+            'shape'    => 'leaf',
+            'props'    => [
+                'StateTitle'    => ['type' => 'str', 'default' => '', 'note' => 'текст статуса процесса после прерывания'],
+                'KillWorkflow'  => ['type' => 'yn', 'default' => 'N', 'note' => 'Y — удалить процесс вместе с журналом'],
+                // Константы TERMINATE_* ядра
+                'TerminateType' => ['type' => 'str', 'default' => 'current', 'options' => [
+                    'current' => 'только этот процесс',
+                    'allByDocumentAndTemplate' => 'все процессы этого шаблона по документу',
+                    'allExceptCurrentByDocumentAndTemplate' => 'все процессы этого шаблона по документу, кроме этого']],
+            ],
+            'note'     => 'завершает процесс: шаги после него не выполняются, открытые задания процесса снимаются',
+            'observed' => 0,
+        ],
+
+        // ---------------------------------------------------------- модули D16 (d16-b24-modules)
+        // Свои действия БП: свойства — lib/Bizproc модулей и их README (2026-12-01). Ошибка не роняет
+        // процесс: текст — в результате ErrorText, остановку решает шаблон
+        'D16RegistryMoveChildren' => [
+            'alias'    => 'd16_registry_move_children',
+            'title'    => 'Перевести дочерние элементы на стадию',
+            'shape'    => 'leaf',
+            'props'    => [
+                'PairCode'       => ['type' => 'str', 'required' => true, 'note' => 'код пары из настройки pairs модуля d16.registry'],
+                'TargetSemantic' => ['type' => 'str', 'required' => true, 'values' => ['NEW', 'REWORK', 'CANDIDATE',
+                    'APPROVAL', 'PAYMENT', 'PAID', 'SUCCESS', 'FAIL'],
+                    'note' => 'роль стадии дочерних; сама стадия — из настройки пары'],
+                'FromSemantics'  => ['type' => 'list', 'default' => [], 'note' => 'переводить только из этих ролей; пусто — из любых'],
+            ],
+            'returns'  => ['MovedCount', 'SkippedCount', 'ErrorText'],
+            'note'     => 'процесс родителя: переводит дочерние на стадию роли; из Успеха и Провала — никогда, из Оплачено —'
+                . ' только в Успех; затем пересчёт суммы родителя. Роботы и БП дочерних запускаются штатно',
+            'observed' => 0,
+        ],
+        'D16RegistryCloseParent' => [
+            'alias'    => 'd16_registry_close_parent',
+            'title'    => 'Закрыть родителя, если все дочерние оплачены',
+            'shape'    => 'leaf',
+            'props'    => [
+                'PairCode'       => ['type' => 'str', 'required' => true, 'note' => 'код пары из настройки pairs модуля d16.registry'],
+                'TargetSemantic' => ['type' => 'str', 'default' => 'PAID', 'values' => ['PAID', 'SUCCESS'],
+                    'note' => 'роль стадии, на которую перевести родителя'],
+            ],
+            'returns'  => ['Closed', 'ErrorText'],
+            'note'     => 'процесс дочернего или родителя: если у родителя есть дочерние и все в Оплачено/Успех — переводит'
+                . ' родителя (роботы его стадии запускаются). Провал дочернего закрытие не пропускает',
+            'observed' => 0,
+        ],
+        'D16RegistryFailure' => [
+            'alias'    => 'd16_registry_failure',
+            'title'    => 'Обработать Провал (родитель ← дочерние)',
+            'shape'    => 'leaf',
+            'props'    => [
+                'PairCode' => ['type' => 'str', 'required' => true, 'note' => 'код пары из настройки pairs модуля d16.registry'],
+            ],
+            'returns'  => ['DetachedCount', 'ErrorText'],
+            'note'     => 'робот на стадии Провал: дочерний до блокировки — отвязать; родитель — дочерние отвязать и вернуть'
+                . ' в CANDIDATE. Элемент не в Провале — ничего',
+            'observed' => 0,
+        ],
+        'D16ApprovalRecord' => [
+            'alias'    => 'd16_approval_record',
+            'title'    => 'Записать решение в лист согласования',
+            'shape'    => 'leaf',
+            'props'    => [
+                'Role'     => ['type' => 'str', 'required' => true, 'note' => 'подпись роли в листе: «Руководитель проекта»…'],
+                'Approver' => ['type' => 'expr', 'required' => true, 'note' => '{=@задание:LastApprover} — кто ответил'],
+                'Decision' => ['type' => 'str', 'required' => true, 'values' => ['Y', 'N'], 'options' => [
+                    'Y' => 'согласовано (ветка «да»)', 'N' => 'отклонено (ветка «нет»)']],
+                'Comment'  => ['type' => 'text', 'default' => '', 'note' => '{=@задание:LastApproverComment}'],
+            ],
+            'returns'  => ['Round', 'RejectedRounds', 'ErrorText'],
+            'note'     => 'пишет решение в таблицу модуля d16.approval (вкладка «Согласование», PDF, Excel реестра). Круг'
+                . ' закрывают отказ, сброс администратором и решение из другого процесса: решения одного процесса без'
+                . ' отказа — один круг. RejectedRounds — кругов с отказом (правило «3 отказа → Провал»)',
+            'observed' => 0,
+        ],
+
         // ---------------------------------------------------------- запрещено генерировать
         'CodeActivity' => [
             'alias'     => 'php_code',

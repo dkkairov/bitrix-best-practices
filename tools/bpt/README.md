@@ -71,7 +71,7 @@ src/Compiler.php     спецификация → дерево → .bpt
 src/Decompiler.php   .bpt → спецификация
 src/Snapshot.php     снимок портала и плейсхолдеры
 src/Mermaid.php      схема процесса
-catalog/activities.php  данные каталога (25 типов)
+catalog/activities.php  данные каталога (31 тип: 24 из корпуса, PHP-код, 2 штатных со стенда, 4 действия модулей D16)
 examples/            синтетические пример спецификации и снимок
 tests/               тесты
 ```

@@ -4,8 +4,8 @@ type: index
 module: antipatterns
 edition: both
 status: verified
-verified: "2026-09-23 / состав папки сверен со списком файлов"
-updated: "2026-09-23"
+verified: "2026-12-01 / состав папки сверен со списком файлов"
+updated: "2026-12-01"
 ---
 
 # Антипаттерны — типичные ошибки внедрения
@@ -18,6 +18,7 @@ updated: "2026-09-23"
 - [[antipattern-everything-in-one-funnel|Всё в одной воронке вместо разделения]]
 - [[antipattern-box-core-modification|Правка ядра коробки вместо событий]] (в разделе разработки)
 - [[antipattern-bizproc-hardcoded-portal-ids|Зашитые ID портала в шаблонах БП и роботов]]
+- [[antipattern-verify-without-ui|Проверка внедрения без интерфейса]]
 
 ## Статус покрытия
 Есть базовые антипаттерны CRM, разработки и первый по автоматизации. Не хватает: права, интеграции,

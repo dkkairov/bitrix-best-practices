@@ -2,24 +2,28 @@
 // Выполнение операций плана (src/Diff.php) по порядку; на первой ошибке — стоп.
 // Вход: ops. ID разрешаются здесь, по кодам, в момент выполнения: тип, созданный первой операцией,
 // уже виден следующим. Операции терпимы к повтору: создать существующее — обновить, удалить
-// отсутствующее — пропустить.
+// отсутствующее — пропустить. Шаблон БП и роботы стадии перед заменой выгружаются в backups (CLI пишет
+// их в папку резервных копий).
 
 $done = [];
+$GLOBALS['PORTAL_BACKUPS'] = [];
 foreach ((array) portal_input('ops', []) as $i => $op) {
     try {
         $message = portal_apply_op($op, $portalAdminId);
     } catch (\Throwable $e) {
         $message = $e->getMessage() . ' (' . basename($e->getFile()) . ':' . $e->getLine() . ')';
-        portal_out(['done' => $done, 'failed' => ['index' => $i, 'op' => $op['op'] ?? '?', 'message' => $message]]);
+        portal_out(['done' => $done, 'failed' => ['index' => $i, 'op' => $op['op'] ?? '?', 'message' => $message],
+            'backups' => $GLOBALS['PORTAL_BACKUPS']]);
         exit(0);
     }
     if ($message !== true) {
-        portal_out(['done' => $done, 'failed' => ['index' => $i, 'op' => $op['op'] ?? '?', 'message' => (string) $message]]);
+        portal_out(['done' => $done, 'failed' => ['index' => $i, 'op' => $op['op'] ?? '?', 'message' => (string) $message],
+            'backups' => $GLOBALS['PORTAL_BACKUPS']]);
         exit(0);
     }
     $done[] = $i;
 }
-portal_out(['done' => $done, 'failed' => null]);
+portal_out(['done' => $done, 'failed' => null, 'backups' => $GLOBALS['PORTAL_BACKUPS']]);
 
 /** @return true|string true — выполнено, строка — ошибка */
 function portal_apply_op(array $op, int $adminId): true|string
@@ -167,6 +171,12 @@ function portal_apply_op(array $op, int $adminId): true|string
         case 'option.set':
             \Bitrix\Main\Config\Option::set($op['module'], $op['name'], (string) $op['value']);
             return true;
+
+        case 'template.set':
+            return portal_template_set($op);
+
+        case 'robots.set':
+            return portal_robots_set($op, $adminId);
     }
     return 'неизвестная операция ' . $op['op'];
 }
@@ -365,4 +375,75 @@ function portal_role_set(array $op): true|string
     \Bitrix\Crm\Security\Role\Model\RoleRelationTable::updateForRole($roleId, $relations);
     \CCrmRole::ClearCache();
     return true;
+}
+
+/** Шаблон БП: найти по коду (или имени), выгрузить текущий в резервную копию, импортировать по тому же ID. */
+function portal_template_set(array $op): true|string
+{
+    $documentType = portal_document_type($op['process']);
+    [$row, , $error] = portal_template_find($documentType, $op['code'], $op['name']);
+    if ($error !== null) {
+        return $error;
+    }
+    $id = $row ? (int) $row['ID'] : 0;
+    if ($id > 0) {
+        $GLOBALS['PORTAL_BACKUPS'][] = ['name' => "template-{$op['code']}-{$id}.bpt",
+            'content' => base64_encode((string) \CBPWorkflowTemplateLoader::exportTemplate($id))];
+    }
+    $datum = base64_decode((string) $op['bpt']);
+    // Проверка свойств действий — та же, что при импорте в дизайнере (ImportTemplateChecker)
+    $newId = \CBPWorkflowTemplateLoader::ImportTemplate($id, $documentType, (int) $op['auto_execute'], $op['name'],
+        (string) $op['description'], $datum, $op['code']);
+    if (!$newId) {
+        return "шаблон {$op['code']}: импорт не выполнен — " . portal_errors(null);
+    }
+    $active = $op['active'] ? 'Y' : 'N';
+    $current = \CBPWorkflowTemplateLoader::GetList([], ['ID' => $newId], false, false, ['ID', 'ACTIVE'])->Fetch();
+    if ($current && $current['ACTIVE'] !== $active) {
+        \CBPWorkflowTemplateLoader::Update($newId, ['ACTIVE' => $active]);
+    }
+    return true;
+}
+
+/** Роботы стадии — целиком по спецификации; текущие — в резервную копию. Шаблон в TemplateId — по коду. */
+function portal_robots_set(array $op, int $adminId): true|string
+{
+    $documentType = portal_document_type($op['process']);
+    $factory = portal_factory($op['process']);
+    $statusId = portal_stage_prefix($factory, portal_category($factory)->getId()) . $op['stage'];
+    $errors = [];
+    $robots = portal_template_markers($op['robots'], $errors);
+    if ($errors) {
+        return implode('; ', $errors);
+    }
+    $current = portal_robots($documentType, $statusId);
+    if ($current) {
+        $GLOBALS['PORTAL_BACKUPS'][] = ['name' => "robots-{$op['process']}-{$op['stage']}.json",
+            'content' => base64_encode(json_encode($current, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES))];
+    }
+    $template = new \Bitrix\Bizproc\Automation\Engine\Template($documentType, $statusId);
+    $result = $template->save($robots, $adminId);
+    return $result->isSuccess() ? true : "роботы {$op['process']}/{$op['stage']}: " . portal_errors($result);
+}
+
+/** @@PORTAL-TEMPLATE:КОД@@ (шаблон создан этим же apply) → ID шаблона по SYSTEM_CODE. */
+function portal_template_markers(mixed $value, array &$errors): mixed
+{
+    if (is_array($value)) {
+        foreach ($value as $key => $item) {
+            $value[$key] = portal_template_markers($item, $errors);
+        }
+        return $value;
+    }
+    if (!is_string($value) || !str_contains($value, '@@PORTAL-TEMPLATE:')) {
+        return $value;
+    }
+    return preg_replace_callback('/@@PORTAL-TEMPLATE:([A-Z][A-Z0-9_]*)@@/', function (array $m) use (&$errors) {
+        $row = \CBPWorkflowTemplateLoader::GetList([], ['SYSTEM_CODE' => $m[1]], false, false, ['ID'])->Fetch();
+        if (!$row) {
+            $errors[] = "нет шаблона БП с кодом {$m[1]}";
+            return $m[0];
+        }
+        return (string) $row['ID'];
+    }, $value);
 }

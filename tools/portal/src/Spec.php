@@ -11,7 +11,7 @@ declare(strict_types=1);
 
 final class Spec
 {
-    private const TOP_KEYS = ['version', 'currencies', 'groups', 'smart_processes', 'crm_roles', 'modules'];
+    private const TOP_KEYS = ['version', 'currencies', 'groups', 'smart_processes', 'crm_roles', 'modules', 'bizproc'];
 
     /** @var string[] */
     private array $errors = [];
@@ -23,7 +23,9 @@ final class Spec
         }
         $text = (string) file_get_contents($file);
         $ext = strtolower(pathinfo($file, PATHINFO_EXTENSION));
-        return self::parse($text, $ext === 'json' || str_starts_with(ltrim($text), '{') ? 'json' : 'yaml');
+        $data = self::parse($text, $ext === 'json' || str_starts_with(ltrim($text), '{') ? 'json' : 'yaml');
+        // шаблоны БП с file: — спецификация tools/bpt рядом со спецификацией портала
+        return Bizproc::inlineFiles($data, dirname($file));
     }
 
     public static function parse(string $text, string $format): array
@@ -99,6 +101,8 @@ final class Spec
             $out['crm_roles'][$code] = $this->role($role, "crm_roles.{$code}", $out['smart_processes']);
         }
         $out['modules'] = $this->modules($raw['modules'] ?? []);
+        $out['bizproc'] = Bizproc::normalize($raw['bizproc'] ?? null, $out['smart_processes'],
+            fn (string $path, string $message) => $this->error($path, $message));
         return $out;
     }
 
@@ -624,6 +628,9 @@ final class Spec
         if (!empty($canonical['modules'])) {
             $doc['modules'] = $canonical['modules'];
         }
+        if ($bizproc = Bizproc::toDocument($canonical['bizproc'] ?? [])) {
+            $doc['bizproc'] = $bizproc;
+        }
         return $doc;
     }
 
@@ -641,10 +648,13 @@ final class Spec
                 unset($state['currencies']);
             }
         }
+        // шаблоны и роботы выгружает Bizproc::pull (нужен разбор tools/bpt), служебные ID — не в документ
+        unset($state['bizproc']);
         foreach ($state['groups'] as $code => $group) {
-            unset($state['groups'][$code]['members']);
+            unset($state['groups'][$code]['members'], $state['groups'][$code]['id']);
         }
         foreach ($state['smart_processes'] as $code => $type) {
+            unset($state['smart_processes'][$code]['ids']);
             foreach ($type['stages'] ?? [] as $i => $stage) {
                 unset($state['smart_processes'][$code]['stages'][$i]['items']);
             }

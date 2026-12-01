@@ -138,3 +138,68 @@ function portal_permission_entities(array $types): array
     }
     return $out;
 }
+
+// --- шаблоны БП и роботы (раздел bizproc, src/Bizproc.php) ------------------------------------------
+
+/** Тип документа БП смарт-процесса: ['crm', класс документа, 'DYNAMIC_<entityTypeId>']. */
+function portal_document_type(string $code): array
+{
+    if (!\Bitrix\Main\Loader::includeModule('bizproc')) {
+        portal_fail('не подключается модуль bizproc');
+    }
+    return \CCrmBizProcHelper::ResolveDocumentType((int) portal_type($code)->getEntityTypeId());
+}
+
+/** Шаблоны дизайнера (без шаблонов роботов стадий) типа документа: ID → строка с деревом. */
+function portal_templates(array $documentType): array
+{
+    $out = [];
+    $rs = \CBPWorkflowTemplateLoader::GetList(['ID' => 'ASC'], ['DOCUMENT_TYPE' => $documentType], false, false,
+        ['ID', 'NAME', 'DESCRIPTION', 'AUTO_EXECUTE', 'ACTIVE', 'SYSTEM_CODE', 'DOCUMENT_STATUS', 'TEMPLATE', 'PARAMETERS',
+            'VARIABLES', 'CONSTANTS']);
+    while ($row = $rs->Fetch()) {
+        if ((string) $row['DOCUMENT_STATUS'] === '') {
+            $out[(int) $row['ID']] = $row;
+        }
+    }
+    return $out;
+}
+
+/**
+ * Шаблон по коду спецификации: SYSTEM_CODE, впервые — по имени среди шаблонов без кода.
+ * @return array{0: ?array, 1: string, 2: ?string} [строка, как найден (code|name), ошибка]
+ */
+function portal_template_find(array $documentType, string $code, string $name): array
+{
+    $byName = [];
+    foreach (portal_templates($documentType) as $row) {
+        if ((string) $row['SYSTEM_CODE'] === $code) {
+            return [$row, 'code', null];
+        }
+        if ((string) $row['SYSTEM_CODE'] === '' && trim((string) $row['NAME']) === $name) {
+            $byName[] = $row;
+        }
+    }
+    if (count($byName) > 1) {
+        return [null, 'name', "шаблон {$code}: на портале несколько шаблонов «{$name}» без кода (ID "
+            . implode(', ', array_column($byName, 'ID')) . ') — оставьте один или задайте ему SYSTEM_CODE'];
+    }
+    return [$byName[0] ?? null, 'name', null];
+}
+
+/** Строка шаблона → вид состояния (сравнение в src/Bizproc.php). */
+function portal_template_state(array $row, string $process, string $foundBy): array
+{
+    $arr = fn ($v) => is_array($v) ? $v : [];
+    return ['id' => (int) $row['ID'], 'process' => $process, 'found_by' => $foundBy, 'name' => (string) $row['NAME'],
+        'description' => (string) $row['DESCRIPTION'], 'auto_execute' => (int) $row['AUTO_EXECUTE'],
+        'active' => $row['ACTIVE'] === 'Y', 'template' => $arr($row['TEMPLATE']), 'parameters' => $arr($row['PARAMETERS']),
+        'variables' => $arr($row['VARIABLES']), 'constants' => $arr($row['CONSTANTS'])];
+}
+
+/** Роботы стадии в виде Robot::toArray(). */
+function portal_robots(array $documentType, string $statusId): array
+{
+    $template = new \Bitrix\Bizproc\Automation\Engine\Template($documentType, $statusId);
+    return array_map(fn ($robot) => $robot->toArray(), $template->getRobots());
+}

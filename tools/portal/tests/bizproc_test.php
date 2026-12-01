@@ -1,0 +1,230 @@
+<?php
+/** Шаблоны БП и роботы в спецификации портала (src/Bizproc.php): проверка, снимок, план, выгрузка. */
+
+declare(strict_types=1);
+
+/** Спецификация с шаблоном и роботами (синтетика): заявки, проекты с руководителем, группа согласующих. */
+function bizprocSpecYaml(string $bizproc = ''): string
+{
+    return <<<YAML
+groups:
+  TEST_APPROVERS: {name: Согласующие}
+smart_processes:
+  TEST_PROJECTS:
+    title: Проекты
+    features: {stages: false, use_in_userfield: true}
+    fields:
+      MANAGER: {label: Руководитель, type: employee}
+  TEST_REQUESTS:
+    title: Заявки
+    features: {bizproc: true, automation: true}
+    stages:
+      - {code: NEW, name: Новые}
+      - {code: APPROVAL, name: Согласование}
+      - {code: PAID, name: Оплачено}
+      - {code: SUCCESS, name: Успех, semantics: success}
+      - {code: FAIL, name: Провал, semantics: fail}
+    fields:
+      PROJECT: {label: Проект, type: crm, link: [TEST_PROJECTS]}
+      APPROVED: {label: Согласовано, type: boolean}
+YAML . "\n" . ($bizproc !== '' ? $bizproc : <<<'YAML'
+bizproc:
+  templates:
+    TEST_APPROVAL:
+      process: TEST_REQUESTS
+      name: Согласование заявки
+      spec:
+        steps:
+          - get_smart_item:
+              id: project
+              DynamicTypeId: "{{smart:TEST_PROJECTS}}"
+              ReturnFields: ["{{field:TEST_PROJECTS/MANAGER}}"]
+              DynamicFilterFields:
+                items: [[{object: Document, field: ID, operator: "=", value: "{=Document:{{field:PROJECT}}}"}, AND]]
+          - approve:
+              id: task
+              Users: ["{=@project:{{field:TEST_PROJECTS/MANAGER}}}", "{{group:TEST_APPROVERS}}"]
+              Name: Согласуйте
+              ApproveType: any
+              TimeoutDuration: "1"
+              TimeoutDurationType: d
+              on_yes:
+                - set_field: {FieldValue: {"{{field:APPROVED}}": "Y"}}
+                - change_stage: {TargetStatus: "{{stage:PAID}}"}
+              on_no:
+                - change_stage: {TargetStatus: "{{stage:NEW}}"}
+  robots:
+    TEST_REQUESTS:
+      APPROVAL:
+        - start_workflow: {DocumentId: "{=Document:ID}", TemplateId: "{{template:TEST_APPROVAL}}"}
+      PAID:
+        - change_stage: {TargetStatus: "{{stage:SUCCESS}}", delay: {value: 3, unit: d}}
+YAML);
+}
+
+/** Портал после apply: ID типов и групп, шаблоны и роботы — ровно то, что собрал бы CLI. */
+function bizprocPortal(array $spec, bool $withBizproc = true): array
+{
+    $state = portalFromSpec($spec);
+    $n = 0;
+    foreach ($state['smart_processes'] as $code => &$type) {
+        $n++;
+        $type['ids'] = ['entity_type_id' => 1030 + $n, 'type_id' => 3 + $n, 'stage_prefix' => 'DT' . (1030 + $n) . '_7:'];
+    }
+    unset($type);
+    foreach ($state['groups'] as $code => &$group) {
+        $group['id'] = 21;
+    }
+    unset($group);
+    $state['bizproc'] = ['templates' => [], 'robots' => [], 'document_fields' => [], 'template_ids' => [], 'errors' => []];
+    foreach (array_keys($spec['bizproc']['templates']) as $code) {
+        $state['bizproc']['templates'][$code] = null;
+    }
+    if (!$withBizproc) {
+        return $state;
+    }
+    $id = 40;
+    foreach ($spec['bizproc']['templates'] as $code => $tpl) {
+        $state['bizproc']['template_ids'][$code] = ++$id;
+    }
+    foreach ($spec['bizproc']['templates'] as $code => $tpl) {
+        $bpt = Bizproc::compileTemplate($tpl, Bizproc::snapshot($spec, $state, $tpl['process']))['bpt'];
+        $state['bizproc']['templates'][$code] = ['id' => $state['bizproc']['template_ids'][$code], 'process' => $tpl['process'],
+            'found_by' => 'code', 'name' => $tpl['name'], 'description' => $tpl['description'],
+            'auto_execute' => Bizproc::AUTOSTART[$tpl['autostart']], 'active' => $tpl['active'],
+            'template' => $bpt['TEMPLATE'], 'parameters' => $bpt['PARAMETERS'], 'variables' => $bpt['VARIABLES'], 'constants' => $bpt['CONSTANTS']];
+    }
+    foreach ($spec['bizproc']['robots'] as $process => $stages) {
+        foreach ($stages as $stage => $steps) {
+            $robots = Bizproc::compileRobots($steps, Bizproc::snapshot($spec, $state, $process))['robots'];
+            // так их отдаёт Robot::toArray(): задержка с подписью, свойства — числами там, где ядро их так хранит
+            foreach ($robots as &$robot) {
+                if (isset($robot['Delay'])) {
+                    $robot['DelayName'] = 'A1_2_3_4';
+                    $robot['Delay']['value'] = (int) $robot['Delay']['value'];
+                }
+            }
+            unset($robot);
+            $state['bizproc']['robots'][$process][$stage] = $robots;
+        }
+    }
+    return $state;
+}
+
+test('bizproc: спецификация — процесс, стадия, задержка и ветки робота проверяются', function () {
+    $bad = <<<'YAML'
+bizproc:
+  templates:
+    lower: {process: TEST_REQUESTS, name: X, spec: {steps: []}}
+    TEST_NO_PROCESS: {process: NOPE, name: X, spec: {steps: []}}
+    TEST_NO_STEPS: {process: TEST_REQUESTS, name: X, autostart: always}
+  robots:
+    TEST_REQUESTS:
+      NOPE: []
+      PAID:
+        - change_stage: {TargetStatus: x, delay: {value: 0, unit: w}}
+        - approve: {Users: [x], Name: x, on_yes: []}
+YAML;
+    assertThrows(fn () => specFromYaml(bizprocSpecYaml($bad)), 'bizproc.templates.lower', 'код шаблона');
+    try {
+        specFromYaml(bizprocSpecYaml($bad));
+    } catch (PortalException $e) {
+        $text = implode("\n", $e->details);
+        foreach (['TEST_NO_PROCESS.process', 'TEST_NO_STEPS.autostart', 'TEST_NO_STEPS: нужен file', 'robots.TEST_REQUESTS.NOPE: стадии NOPE нет',
+            'PAID[0].delay', 'PAID[1]: у робота не бывает «on_yes»'] as $needle) {
+            assertTrue(str_contains($text, $needle), "ошибка «{$needle}» в:\n{$text}");
+        }
+    }
+});
+
+test('bizproc: check без портала — собирается по условным ID, неизвестный плейсхолдер — ошибка', function () {
+    $spec = specFromYaml(bizprocSpecYaml());
+    $result = Bizproc::checkOffline($spec);
+    assertSame([], $result['errors']);
+    $broken = str_replace('{{field:APPROVED}}', '{{field:NO_SUCH}}', bizprocSpecYaml());
+    $errors = Bizproc::checkOffline(specFromYaml($broken))['errors'];
+    assertTrue(str_contains(implode("\n", $errors), 'нет field «NO_SUCH»'), 'неизвестное поле: ' . implode("\n", $errors));
+});
+
+test('bizproc: снимок по живому порталу — коды спецификации → ID портала', function () {
+    $spec = specFromYaml(bizprocSpecYaml());
+    $snap = Bizproc::snapshot($spec, bizprocPortal($spec, false), 'TEST_REQUESTS');
+    assertSame('UF_CRM_5_APPROVED', $snap->resolve('field', 'APPROVED'));
+    assertSame('UF_CRM_4_MANAGER', $snap->resolve('field', 'TEST_PROJECTS/MANAGER'));
+    assertSame('DT1032_7:PAID', $snap->resolve('stage', 'PAID'));
+    assertSame('group_g21', $snap->resolve('group', 'TEST_APPROVERS'));
+    assertSame('1031', $snap->resolve('smart', 'TEST_PROJECTS'));
+    // шаблона ещё нет — метка, ID подставит apply по SYSTEM_CODE
+    assertSame('@@PORTAL-TEMPLATE:TEST_APPROVAL@@', $snap->resolve('template', 'TEST_APPROVAL'));
+});
+
+test('bizproc: план — создать шаблон и роботов; после apply — изменений нет', function () {
+    $spec = specFromYaml(bizprocSpecYaml());
+    $diff = Bizproc::diff($spec, bizprocPortal($spec, false), false);
+    assertSame([], $diff['errors']);
+    assertSame(['template.set:TEST_REQUESTS:TEST_APPROVAL', 'robots.set:TEST_REQUESTS:', 'robots.set:TEST_REQUESTS:'], opNames($diff['ops']));
+    assertSame(['create'], $diff['ops'][0]['changes']);
+    assertTrue(str_contains(json_encode($diff['ops'][1]['robots']), '@@PORTAL-TEMPLATE:TEST_APPROVAL@@'), 'робот ссылается на метку шаблона');
+    assertSame(['type' => 'after', 'value' => 3, 'valueType' => 'd'], array_slice($diff['ops'][2]['robots'][0]['Delay'], 0, 3));
+    $bpt = unserialize(gzuncompress(base64_decode($diff['ops'][0]['bpt'])), ['allowed_classes' => false]);
+    assertSame([], $bpt['DOCUMENT_FIELDS'], 'поля документа в шаблон не кладутся');
+
+    $after = Bizproc::diff($spec, bizprocPortal($spec), false);
+    assertSame([], $after['ops']);
+    assertSame([], $after['errors']);
+});
+
+test('bizproc: план — правка в дизайнере, имя, найден по имени, роботы — изменения', function () {
+    $spec = specFromYaml(bizprocSpecYaml());
+    $portal = bizprocPortal($spec);
+    $portal['bizproc']['templates']['TEST_APPROVAL']['template'][0]['Children'][1]['Properties']['Name'] = 'Поправили руками';
+    $portal['bizproc']['templates']['TEST_APPROVAL']['name'] = 'Старое имя';
+    $portal['bizproc']['templates']['TEST_APPROVAL']['found_by'] = 'name';
+    $portal['bizproc']['robots']['TEST_REQUESTS']['PAID'][0]['Delay']['value'] = 5;
+    $ops = Bizproc::diff($spec, $portal, false)['ops'];
+    assertSame(['system_code', 'name', 'content'], $ops[0]['changes']);
+    assertSame(['id' => 41, 'name' => 'Старое имя'], $ops[0]['was']);
+    assertSame('robots.set', $ops[1]['op']);
+    assertSame('PAID', $ops[1]['stage']);
+    assertTrue(str_contains(Bizproc::describe($ops[0]), 'резервную копию'), 'план говорит о резервной копии');
+});
+
+test('bizproc: не собирается по порталу при других изменениях в плане — замечание, а не ошибка', function () {
+    $spec = specFromYaml(bizprocSpecYaml());
+    $portal = bizprocPortal($spec, false);
+    unset($portal['smart_processes']['TEST_REQUESTS']['fields']['APPROVED']);   // поле создаст этот же apply
+    $deferred = Bizproc::diff($spec, $portal, true);
+    assertSame([], $deferred['errors']);
+    assertTrue(str_contains(implode("\n", $deferred['notes']), 'повторите plan после apply'), 'замечание про второй проход');
+    assertTrue(count(Bizproc::diff($spec, $portal, false)['errors']) > 0, 'без других изменений — ошибка');
+});
+
+test('bizproc: pull → спецификация → план без изменений (поля связанного процесса — плейсхолдером)', function () {
+    $spec = specFromYaml(bizprocSpecYaml());
+    $portal = bizprocPortal($spec);
+    $pulled = Bizproc::pull($spec, $portal, true);
+    $yaml = json_encode($pulled, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    assertTrue(str_contains($yaml, '{{field:TEST_PROJECTS/MANAGER}}'), 'поле проекта — плейсхолдером');
+    assertTrue(!str_contains($yaml, 'UF_CRM_4_MANAGER') && !str_contains($yaml, 'DynamicEntityFields'), 'без ID связанного процесса');
+    assertSame(['value' => 3, 'unit' => 'd'], $pulled['robots']['TEST_REQUESTS']['PAID'][0]['change_stage']['delay']);
+    $document = Spec::toDocument($spec);
+    $document['bizproc'] = Bizproc::toDocument($pulled);
+    $again = Spec::normalize($document);
+    assertSame([], Bizproc::diff($again, $portal, false)['ops']);
+});
+
+test('bizproc: файл шаблона подставляется относительно спецификации', function () {
+    $dir = sys_get_temp_dir() . '/portal-bizproc-' . getmypid();
+    @mkdir($dir . '/bp', 0777, true);
+    file_put_contents("{$dir}/bp/t.yaml", "steps:\n  - change_stage: {TargetStatus: \"{{stage:PAID}}\"}\n");
+    file_put_contents("{$dir}/portal.yaml", bizprocSpecYaml("bizproc:\n  templates:\n    TEST_FILE: {process: TEST_REQUESTS, name: Из файла, file: bp/t.yaml}\n"));
+    $spec = Spec::normalize(Spec::load("{$dir}/portal.yaml"));
+    assertSame('bp/t.yaml', $spec['bizproc']['templates']['TEST_FILE']['file']);
+    assertSame('Из файла', $spec['bizproc']['templates']['TEST_FILE']['spec']['name']);
+    assertSame('bp/t.yaml', Spec::toDocument($spec)['bizproc']['templates']['TEST_FILE']['file'], 'документ ссылается на файл');
+    unlink("{$dir}/bp/t.yaml");
+    assertThrows(fn () => Spec::load("{$dir}/portal.yaml"), 'нет файла', 'файла нет — ошибка');
+    unlink("{$dir}/portal.yaml");
+    rmdir("{$dir}/bp");
+    rmdir($dir);
+});

@@ -9,14 +9,15 @@
  *   php tools/portal/portal.php items <spec> <csv> --process=<КОД> --key=<ПОЛЕ,…> --transport=docker [--update] [--confirm=…]
  *
  * Ключи: --transport=docker|ssh, --env=<.env>, --docker-dir, --root, --ssh-host, --ssh-user, --ssh-port,
- * --sudo-user, --json. Подробно — README.md. Коды выхода: 0 — успех, 1 — ошибки, 2 — неверный вызов.
+ * --sudo-user, --json, --backup-dir (резервные копии шаблонов и роботов до замены). Подробно — README.md. Коды выхода: 0 — успех, 1 — ошибки, 2 — неверный вызов.
  */
 
 declare(strict_types=1);
 
-foreach (['PortalException', 'Model', 'Spec', 'Diff', 'Items', 'Transport'] as $class) {
+foreach (['PortalException', 'Model', 'Spec', 'Diff', 'Items', 'Transport', 'Bizproc'] as $class) {
     require_once __DIR__ . "/src/{$class}.php";
 }
+Bizproc::requireBpt();
 
 [$command, $args, $opts] = portal_cli_args(array_slice($argv, 1));
 try {
@@ -44,9 +45,18 @@ function usage(): int
 function cmd_check(array $args, array $opts): int
 {
     $spec = Spec::normalize(Spec::load(spec_file($args)));
-    printf("Спецификация в порядке: смарт-процессов %d, групп %d, ролей %d, модулей %d%s\n",
+    // шаблоны и роботы собирает tools/bpt по условным ID: ошибки свойств и плейсхолдеров — без портала
+    $bp = Bizproc::checkOffline($spec);
+    foreach ($bp['warnings'] as $warning) {
+        echo "  ! {$warning}" . PHP_EOL;
+    }
+    if ($bp['errors']) {
+        throw new PortalException('шаблоны и роботы с ошибками:', $bp['errors']);
+    }
+    printf("Спецификация в порядке: смарт-процессов %d, групп %d, ролей %d, модулей %d%s, шаблонов БП %d, стадий с роботами %d\n",
         count($spec['smart_processes']), count($spec['groups']), count($spec['crm_roles']), count($spec['modules']),
-        isset($spec['currencies']) ? ', валют ' . count($spec['currencies']['list']) : '');
+        isset($spec['currencies']) ? ', валют ' . count($spec['currencies']['list']) : '',
+        count($spec['bizproc']['templates']), array_sum(array_map('count', $spec['bizproc']['robots'])));
     return 0;
 }
 
@@ -97,13 +107,14 @@ function cmd_apply(array $args, array $opts): int
         return 1;
     }
     $result = $transport->run('apply', ['ops' => $plan['ops']]);
+    save_backups($result['backups'] ?? [], $opts, $file);
     echo PHP_EOL . 'Выполнено:' . PHP_EOL;
     foreach ($result['done'] as $i) {
-        echo '  ✓ ' . Diff::describe($plan['ops'][$i]) . PHP_EOL;
+        echo '  ✓ ' . describe_op($plan['ops'][$i]) . PHP_EOL;
     }
     $failed = $result['failed'] ?? null;
     if ($failed) {
-        echo '  ✗ ' . Diff::describe($plan['ops'][$failed['index']]) . PHP_EOL . '    ' . $failed['message'] . PHP_EOL;
+        echo '  ✗ ' . describe_op($plan['ops'][$failed['index']]) . PHP_EOL . '    ' . $failed['message'] . PHP_EOL;
     }
     $after = plan($transport, $spec);
     echo PHP_EOL;
@@ -121,8 +132,15 @@ function cmd_pull(array $args, array $opts): int
     $file = $args[0] ?? null;
     $only = $file !== null ? Spec::normalize(Spec::load($file)) : null;
     $transport = transport($opts, $file);
-    $state = live_state($transport, $only === null ? null : array_keys($only['modules']));
+    $state = live_state($transport, $only === null ? null : array_keys($only['modules']),
+        $only === null ? ['templates' => [], 'robots' => [], 'all' => true] : Bizproc::request($only));
     $pulled = Spec::expressible(Spec::fromLive($state, $only));
+    // шаблоны и роботы: разбор tools/bpt, плейсхолдеры — по кодам спецификации (заданной или выгруженной)
+    $bizproc = Bizproc::toDocument(Bizproc::pull($only ?? Spec::normalize($pulled['document']), $state, $only !== null));
+    if ($bizproc) {
+        $pulled['document']['bizproc'] = $bizproc;
+        $pulled = ['document' => Spec::expressible($pulled['document'])['document'], 'skipped' => $pulled['skipped']];
+    }
     $text = "# Снимок портала: {$transport->describe()}, " . date('Y-m-d H:i') . PHP_EOL
         . '# Сверьте перед тем, как класть в спецификацию: здесь всё, что есть на портале и выражается кодами.' . PHP_EOL
         . Spec::dump($pulled['document']);
@@ -209,14 +227,46 @@ function cmd_items(array $args, array $opts): int
 /** @return array{fingerprint: string, ops: array, errors: string[], notes: string[]} */
 function plan(Transport $transport, array $spec): array
 {
-    $diff = Diff::compute($spec, live_state($transport, array_keys($spec['modules'])));
+    $request = Bizproc::request($spec);
+    $live = live_state($transport, array_keys($spec['modules']), $request);
+    $diff = Diff::compute($spec, $live);
+    if ($request !== null) {
+        // шаблоны и роботы — после остальных операций: им нужны поля, стадии и группы портала
+        $bp = Bizproc::diff($spec, $live, (bool) $diff['ops']);
+        array_push($diff['ops'], ...$bp['ops']);
+        array_push($diff['errors'], ...$bp['errors']);
+        array_push($diff['notes'], ...$bp['notes'], ...$bp['warnings']);
+    }
     return ['fingerprint' => Diff::fingerprint($diff['ops'])] + $diff;
 }
 
-/** Состояние портала в каноническом виде (права — тем же правилом, что спецификация). */
-function live_state(Transport $transport, ?array $modules): array
+function describe_op(array $op): string
 {
-    $state = $transport->run('state', ['modules' => $modules]);
+    return in_array($op['op'], ['template.set', 'robots.set'], true) ? Bizproc::describe($op) : Diff::describe($op);
+}
+
+/** Резервные копии с портала (шаблон до замены, роботы стадии) — в --backup-dir или <папка спецификации>/.portal-backup. */
+function save_backups(array $backups, array $opts, string $specFile): void
+{
+    if (!$backups) {
+        return;
+    }
+    $root = is_string($opts['backup-dir'] ?? null) ? $opts['backup-dir'] : dirname($specFile) . '/.portal-backup';
+    $dir = rtrim($root, '/\\') . '/' . date('Ymd-His');
+    if (!is_dir($dir) && !mkdir($dir, 0777, true) && !is_dir($dir)) {
+        throw new PortalException("не удалось создать папку резервных копий {$dir}");
+    }
+    foreach ($backups as $backup) {
+        $name = (string) preg_replace('/[^A-Za-z0-9._-]/', '_', (string) $backup['name']);
+        file_put_contents("{$dir}/{$name}", base64_decode((string) $backup['content']));
+        echo "Резервная копия: {$dir}/{$name}" . PHP_EOL;
+    }
+}
+
+/** Состояние портала в каноническом виде (права — тем же правилом, что спецификация). */
+function live_state(Transport $transport, ?array $modules, ?array $bizproc = null): array
+{
+    $state = $transport->run('state', ['modules' => $modules, 'bizproc' => $bizproc]);
     foreach ($state['crm_roles'] as $code => $role) {
         $state['crm_roles'][$code]['permissions'] = Spec::canonicalPermissions($role['permissions']);
     }
@@ -228,7 +278,7 @@ function print_plan(array $plan): void
     if ($plan['ops']) {
         printf("План: изменений %d (отпечаток %s)\n", count($plan['ops']), $plan['fingerprint']);
         foreach ($plan['ops'] as $op) {
-            echo '  ' . Diff::describe($op) . PHP_EOL;
+            echo '  ' . describe_op($op) . PHP_EOL;
         }
     } else {
         echo 'Изменений нет: портал совпадает со спецификацией.' . PHP_EOL;

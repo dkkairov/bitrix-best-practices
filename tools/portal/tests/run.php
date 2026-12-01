@@ -6,9 +6,10 @@
 
 declare(strict_types=1);
 
-foreach (['PortalException', 'Model', 'Spec', 'Diff', 'Items', 'Transport'] as $class) {
+foreach (['PortalException', 'Model', 'Spec', 'Diff', 'Items', 'Transport', 'Bizproc'] as $class) {
     require_once dirname(__DIR__) . "/src/{$class}.php";
 }
+Bizproc::requireBpt();
 
 $GLOBALS['portal_tests'] = [];
 

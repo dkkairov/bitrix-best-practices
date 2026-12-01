@@ -15,7 +15,7 @@ sort($state['currencies']['list']);
 // 2. Группы
 foreach (portal_groups() as $code => $group) {
     $state['groups'][$code] = ['name' => $group['name'], 'description' => $group['description'],
-        'members' => count((array) \CGroup::GetGroupUser($group['id']))];
+        'members' => count((array) \CGroup::GetGroupUser($group['id'])), 'id' => $group['id']];
 }
 ksort($state['groups']);
 
@@ -145,7 +145,10 @@ foreach ($types as $code => $type) {
     sort($requiredSystem);
 
     $state['smart_processes'][$code] = ['title' => (string) $type->getTitle(), 'features' => $features,
-        'stages' => $stages, 'fields' => $fields, 'card' => $card, 'required_system' => $requiredSystem];
+        'stages' => $stages, 'fields' => $fields, 'card' => $card, 'required_system' => $requiredSystem,
+        // служебное: ID для снимка сборщика шаблонов (src/Bizproc.php), в спецификацию не выгружается
+        'ids' => ['entity_type_id' => (int) $type->getEntityTypeId(), 'type_id' => (int) $type->getId(),
+            'stage_prefix' => $category ? portal_stage_prefix($factory, $category->getId()) : '']];
 }
 ksort($state['smart_processes']);
 
@@ -224,6 +227,58 @@ foreach ($modules as $module) {
     $options = $installed ? \Bitrix\Main\Config\Option::getForModule($module) : [];
     ksort($options);
     $state['modules'][$module] = ['installed' => $installed, 'options' => array_map('strval', $options)];
+}
+
+// 6. Шаблоны БП и роботы стадий (раздел bizproc): только по запросу — templates {код: {process, name}},
+// robots {процесс: [стадии]}, all — все шаблоны с кодом и все непустые роботы (pull без спецификации)
+$bpInput = portal_input('bizproc');
+if (is_array($bpInput)) {
+    $bp = ['templates' => [], 'robots' => [], 'document_fields' => [], 'template_ids' => [], 'errors' => []];
+    $documentService = \CBPRuntime::GetRuntime(true)->getDocumentService();
+    $all = !empty($bpInput['all']);
+    foreach ($types as $code => $type) {
+        $documentType = portal_document_type($code);
+        $bp['document_fields'][$code] = $documentService->GetDocumentFields($documentType);
+        foreach (portal_templates($documentType) as $id => $row) {
+            $system = (string) $row['SYSTEM_CODE'];
+            if ($system !== '' && preg_match(PortalModel::CODE_PATTERN, $system)) {
+                $bp['template_ids'][$system] = $id;
+                if ($all) {
+                    $bp['templates'][$system] = portal_template_state($row, $code, 'code');
+                }
+            }
+        }
+        if ($all && ($state['smart_processes'][$code]['features']['automation'] ?? false)) {
+            foreach ($state['smart_processes'][$code]['stages'] as $stage) {
+                $bp['robots'][$code][$stage['code']] = portal_robots($documentType,
+                    $state['smart_processes'][$code]['ids']['stage_prefix'] . $stage['code']);
+            }
+        }
+    }
+    foreach ((array) ($bpInput['templates'] ?? []) as $code => $want) {
+        if (!isset($types[$want['process']])) {
+            $bp['templates'][$code] = null;
+            continue;
+        }
+        [$row, $foundBy, $error] = portal_template_find(portal_document_type($want['process']), (string) $code, (string) $want['name']);
+        if ($error !== null) {
+            $bp['errors'][] = $error;
+        }
+        $bp['templates'][$code] = $row ? portal_template_state($row, $want['process'], $foundBy) : null;
+        if ($row && $foundBy === 'name') {
+            $bp['template_ids'][$code] = (int) $row['ID'];
+        }
+    }
+    foreach ((array) ($bpInput['robots'] ?? []) as $process => $stages) {
+        if (!isset($types[$process])) {
+            continue;
+        }
+        foreach ($stages as $stage) {
+            $bp['robots'][$process][$stage] = portal_robots(portal_document_type($process),
+                $state['smart_processes'][$process]['ids']['stage_prefix'] . $stage);
+        }
+    }
+    $state['bizproc'] = $bp;
 }
 
 $state['meta'] = ['main' => defined('SM_VERSION') ? SM_VERSION : '', 'crm' => \Bitrix\Main\ModuleManager::getVersion('crm')];

@@ -126,10 +126,15 @@ function portal_apply_op(array $op, int $adminId): true|string
                 return true;
             }
             // Поле с данными не удаляем: потеря данных необратима — пусть решает человек в интерфейсе
+            // Пусто: null, '', [], false; у ссылок (список, сотрудник, файл, crm) и да/нет ещё и 0 — так ядро
+            // отдаёт очищенное значение; у чисел 0 — это данные
+            $zeroIsEmpty = !in_array($uf['USER_TYPE_ID'], ['integer', 'double'], true);
             $filled = 0;
             foreach ($factory->getItems(['select' => ['ID', $name]]) as $item) {
                 $value = $item->get($name);
-                $filled += ($value !== null && $value !== '' && $value !== [] && $value !== false) ? 1 : 0;
+                $empty = $value === null || $value === '' || $value === [] || $value === false
+                    || ($zeroIsEmpty && ($value === 0 || $value === '0'));
+                $filled += $empty ? 0 : 1;
             }
             if ($filled > 0) {
                 return "{$op['process']}.{$op['code']}: в поле есть данные у элементов: {$filled} — не удаляю";

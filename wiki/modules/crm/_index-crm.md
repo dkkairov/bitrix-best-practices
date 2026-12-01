@@ -42,6 +42,7 @@ updated: "2026-09-23"
 - [[entity-crm-item|\Bitrix\Crm\Item]] — элемент сущности
 - [[entity-crm-operation|\Bitrix\Crm\Service\Operation и Action]] — 15 шагов и точки расширения
 - [[entity-crm-settings|\Bitrix\Crm\Settings\<Type>Settings]] — включён ли Universal API
+- [[entity-crm-entity-editor-config|\Bitrix\Crm\Entity\EntityEditorConfig]] — карточка: блоки, поля, «показывать всегда»
 - [[entity-ccrm-status|\CCrmStatus и StatusTable]] — справочники и стадии
 - [[entity-ccrm-owner-type|\CCrmOwnerType]] — мнемокоды типов и адреса карточек
 - [[entity-ccrm-field-multi|\CCrmFieldMulti]] — телефоны, почты, мессенджеры, поиск по телефону

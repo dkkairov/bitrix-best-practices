@@ -201,7 +201,8 @@
 
 **CRM** — [[entity-crm-container|Container]] · [[entity-crm-factory|Factory]] ·
 [[entity-crm-item|Item]] · [[entity-crm-operation|Operation + Action]] ·
-[[entity-crm-settings|<Type>Settings]] · [[entity-ccrm-status|CCrmStatus / StatusTable]] ·
+[[entity-crm-settings|<Type>Settings]] · [[entity-crm-entity-editor-config|EntityEditorConfig]] ·
+[[entity-ccrm-status|CCrmStatus / StatusTable]] ·
 [[entity-ccrm-owner-type|CCrmOwnerType]] · [[entity-ccrm-field-multi|CCrmFieldMulti]] ·
 [[entity-crm-legacy-events|События старого ядра CRM]]
 

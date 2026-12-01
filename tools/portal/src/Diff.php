@@ -291,6 +291,8 @@ final class Diff
             $this->errors[] = "модуль {$module} не установлен на портале — сначала выложите и установите его";
             return;
         }
+        // Option ядра (main 26.x) приводит имя к нижнему регистру при записи и чтении: companyName → companyname
+        $haveOptions = array_change_key_case($have['options'], CASE_LOWER);
         foreach ($options as $name => $value) {
             try {
                 $value = Spec::resolveOption($value, $actual);   // коды спецификации → ID и UF этого портала
@@ -298,9 +300,10 @@ final class Diff
                 $this->notes[] = "{$module}: {$name} — {$e->getMessage()}, сравню после apply (повторите plan)";
                 continue;
             }
-            if (($have['options'][$name] ?? null) !== $value) {
+            $was = $haveOptions[strtolower((string) $name)] ?? null;
+            if ($was !== $value) {
                 $this->ops[] = ['op' => 'option.set', 'module' => $module, 'name' => $name, 'value' => $value,
-                    'was' => $have['options'][$name] ?? null];
+                    'was' => $was];
             }
         }
     }

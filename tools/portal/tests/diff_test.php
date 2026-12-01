@@ -178,6 +178,17 @@ test('План: модуль не установлен — ошибка; опц�
     assertSame('N', $ops[0]['was']);
 });
 
+test('План: имя опции модуля — без учёта регистра (Option ядра хранит и отдаёт его в нижнем)', function () {
+    $spec = specFromYaml("modules:\n  d16.registry:\n    companyName: Tasqaz\n");
+    $portal = emptyPortal();
+    $portal['modules']['d16.registry']['options']['companyname'] = 'Tasqaz';
+    assertSame([], Diff::compute($spec, $portal)['ops']);
+    $portal['modules']['d16.registry']['options']['companyname'] = 'Другое';
+    $ops = Diff::compute($spec, $portal)['ops'];
+    assertSame(['option.set:d16.registry:companyName'], opNames($ops));
+    assertSame('Другое', $ops[0]['was']);
+});
+
 test('План: группа — переименование и замечание о пустом составе', function () {
     $spec = sampleSpec();
     $portal = portalFromSpec($spec);

@@ -171,6 +171,9 @@ final class Spec
                 $this->error("{$path}.stages", 'стадии заданы, а features.stages = false');
             }
             $stages = $this->stages($raw['stages'], "{$path}.stages");
+            // Список стадий без включённых стадий бессмыслен: портал создаёт тип с IS_STAGES_ENABLED = N
+            $features['stages'] = true;
+            ksort($features);
         }
         $fields = [];
         foreach ($this->codeMap($raw['fields'] ?? [], "{$path}.fields", PortalModel::FIELD_CODE_PATTERN) as $code => $field) {
@@ -354,7 +357,8 @@ final class Spec
         $members = [];
         foreach ((array) ($raw['members'] ?? []) as $i => $member) {
             if (!is_string($member) || !preg_match('/^group:[A-Z][A-Z0-9_]*$/', $member)) {
-                $this->error("{$path}.members[{$i}]", 'участник — группа по символьному коду: group:D16_TREASURER');
+                $this->error("{$path}.members[{$i}]", 'участник — группа по символьному коду, например group:D16_TREASURER; здесь '
+                    . json_encode($member, JSON_UNESCAPED_UNICODE));
                 continue;
             }
             $members[] = $member;
@@ -583,6 +587,38 @@ final class Spec
             $state['modules'][$module] = $info['options'];
         }
         return self::toDocument($state);
+    }
+
+    /**
+     * Снимок без того, что спецификация не выражает: тип с воронками или чужими стадиями, роль с участником
+     * не по коду. Такую роль нельзя класть в спецификацию — apply перезапишет состав и отвяжет участника.
+     *
+     * @return array{document: array, skipped: array<string, string>} skipped: «раздел.код» → первая ошибка
+     */
+    public static function expressible(array $document): array
+    {
+        $skipped = [];
+        while (true) {
+            try {
+                self::normalize($document);
+                break;
+            } catch (PortalException $e) {
+                $removed = false;
+                foreach ($e->details as $error) {
+                    if (preg_match('/^(groups|smart_processes|crm_roles)\.([A-Za-z0-9_]+)[.:\[]/', $error, $m)
+                        && isset($document[$m[1]][$m[2]])) {
+                        unset($document[$m[1]][$m[2]]);
+                        $skipped["{$m[1]}.{$m[2]}"] = substr($error, strlen("{$m[1]}.{$m[2]}"));
+                        $removed = true;
+                    }
+                }
+                if (!$removed) {
+                    throw $e;
+                }
+            }
+        }
+        ksort($skipped);
+        return ['document' => $document, 'skipped' => $skipped];
     }
 
     public static function dump(array $document): string

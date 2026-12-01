@@ -21,6 +21,11 @@
   [[antipattern-cli-php-as-root]]), консольный запуск — по [[recipe-cli-script-bootstrap]], создание типов
   и полей — по [[recipe-smart-process-programmatic-creation]]. API сверены с исходниками стенда
   (crm 26.100.200); на портале не запускался — стенд был занят. Решение — `d16-b24-modules`, 0002.
+- **2026-12-01 — стенд: `tools/portal` на спецификации Tasqaz** — `plan` → `apply` → «изменений нет»,
+  `pull` → `plan` — «изменений нет». Ловушки ядра crm 26.2000: тип без `IS_STAGES_ENABLED` создаётся со
+  стадиями в базе, но без стадий в интерфейсе; `StatusTable::add` без `SEMANTICS` и с `SORT` после успешной
+  делает стадию провальной, а явный `PROCESS` с таким `SORT` отклоняет — ставить `SORT` до сохранения.
+  В MySQL 8 `SYSTEM` — зарезервированное слово (`b_crm_status.SYSTEM` — в обратных кавычках).
 
 ## 2026-09
 

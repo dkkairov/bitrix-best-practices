@@ -160,9 +160,16 @@ function portal_stage_save(array $op): true|string
         }
         $result = \Bitrix\Crm\StatusTable::update($row['ID'], $fields);
     } else {
-        // Сортировку задаёт следующая операция stages.order; пока — в конец рабочих стадий
-        $result = \Bitrix\Crm\StatusTable::add(['ENTITY_ID' => $factory->getStagesEntityId($category->getId()),
-            'STATUS_ID' => $statusId, 'NAME' => $op['name'], 'NAME_INIT' => $op['name'], 'SORT' => 1000,
+        // Точный порядок задаёт следующая операция stages.order. Но семантику ядро выводит из SORT при add
+        // (StatusTable::onBeforeAdd): стадия без SEMANTICS после успешной становится провальной, и stages.order
+        // это уже не исправит. Поэтому рабочая — сразу перед успешной, провальная — после неё.
+        $entityId = $factory->getStagesEntityId($category->getId());
+        $success = \Bitrix\Crm\StatusTable::getList(['select' => ['SORT'], 'limit' => 1,
+            'filter' => ['=ENTITY_ID' => $entityId, '=SEMANTICS' => \Bitrix\Crm\PhaseSemantics::SUCCESS]])->fetch();
+        $successSort = $success ? (int) $success['SORT'] : 0;
+        $sort = $semantics === null ? max(1, $successSort - 1) : $successSort + 1000;
+        $result = \Bitrix\Crm\StatusTable::add(['ENTITY_ID' => $entityId,
+            'STATUS_ID' => $statusId, 'NAME' => $op['name'], 'NAME_INIT' => $op['name'], 'SORT' => $sort,
             'SYSTEM' => 'N', 'COLOR' => $color, 'SEMANTICS' => $semantics, 'CATEGORY_ID' => $category->getId()]);
     }
     return $result->isSuccess() ? true : "{$op['process']}: стадия {$op['code']}: " . portal_errors($result);

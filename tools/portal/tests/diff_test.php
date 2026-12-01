@@ -197,3 +197,36 @@ test('План: у каждой операции — строка для чел�
     }
     assertSame(15, count($seen), 'покрыты все виды операций: ' . implode(', ', array_keys($seen)));
 });
+
+test('Стадия: смена семантики видна в плане (рабочая, прочитанная как провальная)', function () {
+    // Стенд: StatusTable::onBeforeAdd делает FAILURE стадию без SEMANTICS с SORT после успешной
+    $spec = sampleSpec();
+    $portal = portalFromSpec($spec);
+    $portal['smart_processes']['TEST_REQUESTS']['stages'][1]['semantics'] = 'fail';
+    $ops = Diff::compute($spec, $portal)['ops'];
+    assertSame(['stage.update:TEST_REQUESTS:APPROVAL'], opNames($ops));
+    $text = Diff::describe($ops[0]);
+    assertTrue(str_contains($text, '(fail → process)'), "в описании смена семантики: {$text}");
+});
+
+test('Стадии в спецификации включают их у типа: features.stages подразумевается', function () {
+    // Стенд: тип создан без IS_STAGES_ENABLED — стадии записаны, но в интерфейсе выключены
+    $spec = sampleSpec();
+    assertSame(true, $spec['smart_processes']['TEST_REQUESTS']['features']['stages'] ?? null, 'список стадий → stages: true');
+    $portal = portalFromSpec($spec);
+    $portal['smart_processes']['TEST_REQUESTS']['features']['stages'] = false;
+    $ops = Diff::compute($spec, $portal)['ops'];
+    assertSame(['type.update::TEST_REQUESTS'], opNames($ops));
+});
+
+test('Роль: права на сущность, которая уже есть в ролях портала (EVENT, CCA…), — не ошибка', function () {
+    $spec = sampleSpec();
+    $portal = portalFromSpec($spec);
+    $portal['crm_roles']['HEAD'] = ['name' => 'Руководитель', 'members' => [],
+        'permissions' => ['EVENT' => ['READ' => ['default' => 'all', 'stages' => []]]]];
+    $spec['crm_roles']['HEAD'] = $portal['crm_roles']['HEAD'];
+    $diff = Diff::compute($spec, $portal);
+    assertSame([], $diff['errors']);
+    $spec['crm_roles']['HEAD']['permissions']['NO_SUCH'] = ['READ' => ['default' => 'all', 'stages' => []]];
+    assertSame(1, count(Diff::compute($spec, $portal)['errors']), 'неизвестная сущность — по-прежнему ошибка');
+});

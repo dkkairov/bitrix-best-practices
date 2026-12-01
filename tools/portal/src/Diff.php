@@ -225,9 +225,14 @@ final class Diff
                 $this->errors[] = "роль {$code}: группы {$group} нет ни в спецификации, ни на портале";
             }
         }
+        // Сущность, которая уже встречается в правах ролей портала (EVENT, CCA, CONTACT_C1…), тоже известна
+        $portalEntities = [];
+        foreach ($actual['crm_roles'] ?? [] as $role) {
+            $portalEntities += $role['permissions'];
+        }
         foreach (array_keys($want['permissions']) as $entity) {
             if (!isset($desired['smart_processes'][$entity]) && !isset($actual['smart_processes'][$entity])
-                && !in_array($entity, self::RAW_PERMISSION_ENTITIES, true)) {
+                && !isset($portalEntities[$entity]) && !in_array($entity, self::RAW_PERMISSION_ENTITIES, true)) {
                 $this->errors[] = "роль {$code}: права на {$entity} — нет такого смарт-процесса; напрямую можно назвать "
                     . implode(', ', self::RAW_PERMISSION_ENTITIES);
             }
@@ -273,8 +278,10 @@ final class Diff
                 . ($was['title'] !== $op['title'] ? ": «{$was['title']}» → «{$op['title']}»" : '') . self::features($op['features']),
             'stage.create' => "+ {$op['process']}: стадия {$op['code']} «{$op['name']}»" . self::semantics($op['semantics']),
             'stage.update' => "~ {$op['process']}: стадия {$op['code']} " . ($was['name'] !== '' ? "«{$was['name']}» " : '')
-                . "→ «{$op['name']}»" . self::semantics($op['semantics']),
-            'stage.delete' => "- {$op['process']}: стадия {$op['code']} «{$op['name']}» (элементов нет)",
+                . "→ «{$op['name']}»" . (($was['semantics'] ?? $op['semantics']) !== $op['semantics']
+                    ? " ({$was['semantics']} → {$op['semantics']})" : self::semantics($op['semantics'])),
+            'stage.delete' => "- {$op['process']}: стадия {$op['code']} "
+                . ($op['name'] === '' ? 'по умолчанию' : "«{$op['name']}»") . ' (элементов нет)',
             'stages.order' => "~ {$op['process']}: порядок стадий " . implode(' → ', $op['order']),
             'field.create' => "+ {$op['process']}: поле {$op['code']} «{$op['label']}» ({$op['field_type']})",
             'field.update' => "~ {$op['process']}: поле {$op['code']} «{$op['label']}»: " . implode(', ', $op['changes']),

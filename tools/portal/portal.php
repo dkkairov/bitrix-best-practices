@@ -119,11 +119,15 @@ function cmd_pull(array $args, array $opts): int
     $only = $file !== null ? Spec::normalize(Spec::load($file)) : null;
     $transport = transport($opts, $file);
     $state = live_state($transport, $only === null ? null : array_keys($only['modules']));
+    $pulled = Spec::expressible(Spec::fromLive($state, $only));
     $text = "# Снимок портала: {$transport->describe()}, " . date('Y-m-d H:i') . PHP_EOL
-        . '# Сверьте перед тем, как класть в спецификацию: здесь всё, что есть на портале.' . PHP_EOL
-        . Spec::dump(Spec::fromLive($state, $only));
+        . '# Сверьте перед тем, как класть в спецификацию: здесь всё, что есть на портале и выражается кодами.' . PHP_EOL
+        . Spec::dump($pulled['document']);
     foreach ($state['unmanaged'] ?? [] as $note) {
         fwrite(STDERR, "! {$note}" . PHP_EOL);
+    }
+    foreach ($pulled['skipped'] as $what => $why) {
+        fwrite(STDERR, "! не выгружено {$what} — " . ltrim($why, '.') . PHP_EOL);
     }
     $out = $opts['o'] ?? null;
     if (is_string($out)) {

@@ -136,3 +136,22 @@ test('Спецификация: JSON читается так же, как YAML',
     $json = json_encode(Spec::toDocument($spec), JSON_UNESCAPED_UNICODE);
     assertSame($spec, Spec::normalize(Spec::parse((string) $json, 'json')));
 });
+
+test('pull: невыразимое в спецификации пропускается с замечанием, остальное читается', function () {
+    // Стенд: системные типы (BX_SMART_*) с воронками и своими стадиями, роли с участниками-группами без кода
+    $spec = sampleSpec();
+    $portal = portalFromSpec($spec);
+    $portal['smart_processes']['BX_SMART_INVOICE'] = ['title' => 'Счета', 'features' => ['categories' => true, 'stages' => true],
+        'stages' => [['code' => 'N', 'name' => 'Новый', 'semantics' => 'process', 'color' => '#39A8EF', 'items' => 0],
+            ['code' => 'P', 'name' => 'Оплачен', 'semantics' => 'success', 'color' => '#7BD500', 'items' => 0]],
+        'fields' => [], 'card' => null];
+    $portal['crm_roles']['ADMIN'] = ['name' => 'Администратор', 'members' => ['raw:G1'],
+        'permissions' => ['DEAL' => ['READ' => ['default' => 'all', 'stages' => []]]]];
+    $result = Spec::expressible(Spec::fromLive($portal));
+    $pulled = Spec::normalize(Spec::parse(Spec::dump($result['document']), 'yaml'));
+    assertTrue(!isset($pulled['smart_processes']['BX_SMART_INVOICE']), 'тип с воронками пропущен');
+    assertTrue(!isset($pulled['crm_roles']['ADMIN']), 'роль с участником не по коду пропущена — иначе apply его отвяжет');
+    assertTrue(isset($pulled['smart_processes']['TEST_REQUESTS']), 'остальное на месте');
+    assertSame(['crm_roles.ADMIN', 'smart_processes.BX_SMART_INVOICE'], array_keys($result['skipped']));
+    assertSame([], Diff::compute($pulled, $portal)['ops'], 'снимок совпадает с порталом');
+});

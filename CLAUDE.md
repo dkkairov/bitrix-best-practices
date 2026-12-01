@@ -54,6 +54,7 @@ wiki/glossary/          сущности и термины (entity-страни�
 wiki/sources/           конспекты источников (source-summary)
 tools/<name>/           утилиты: tools/bpt — разбор/сборка/проверка шаблонов БП .bpt;
                         tools/bpt-eval — прогон задач на стенде и оценка;
+                        tools/portal — портал как код: спецификация ↔ живой портал (plan/apply/pull);
                         tools/wiki-lint — механические проверки вики (запускает /wiki:lint)
 work/                   рабочие файлы по клиентам (спецификации, снимки, сборки) — в .gitignore
 ```

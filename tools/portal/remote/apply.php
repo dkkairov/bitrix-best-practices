@@ -294,16 +294,31 @@ function portal_card_set(array $op, int $adminId): true|string
     while ($uf = $rs->Fetch()) {
         $own[substr((string) $uf['FIELD_NAME'], strlen($ufPrefix))] = (string) $uf['FIELD_NAME'];
     }
+    $config = new \Bitrix\Crm\Entity\EntityEditorConfig($factory->getEntityTypeId(), $adminId,
+        \Bitrix\Crm\Entity\EntityEditorConfigScope::COMMON, ['CATEGORY_ID' => $category->getId()]);
+    // options элемента (кнопка оплаты у суммы и т. п.) — настройка из интерфейса, спецификацией не ведётся: сохраняем
+    $options = [];
+    foreach ((array) $config->get() as $section) {
+        foreach ((array) ($section['elements'] ?? []) as $element) {
+            if (isset($element['name'], $element['options']) && is_array($element['options'])) {
+                $options[(string) $element['name']] = $element['options'];
+            }
+        }
+    }
     $sections = [];
     foreach ($op['blocks'] as $block) {
         $elements = [];
         foreach ($block['fields'] as $field) {
-            $elements[] = ['name' => $own[$field] ?? $field];
+            $name = $own[$field] ?? $field;
+            // optionFlags "1" — «показывать всегда»; "0" — пустое поле скрыто в режиме просмотра
+            $element = ['name' => $name, 'optionFlags' => in_array($field, $block['hidden_when_empty'], true) ? '0' : '1'];
+            if (isset($options[$name])) {
+                $element['options'] = $options[$name];
+            }
+            $elements[] = $element;
         }
         $sections[] = ['name' => $block['block'], 'title' => $block['title'], 'type' => 'section', 'elements' => $elements];
     }
-    $config = new \Bitrix\Crm\Entity\EntityEditorConfig($factory->getEntityTypeId(), $adminId,
-        \Bitrix\Crm\Entity\EntityEditorConfigScope::COMMON, ['CATEGORY_ID' => $category->getId()]);
     $errors = [];
     if (!$config->check($sections, $errors)) {
         return "{$op['process']}: карточка: " . implode('; ', $errors);

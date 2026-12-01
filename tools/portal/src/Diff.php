@@ -318,7 +318,9 @@ final class Diff
             'required.set' => "~ {$op['process']}: обязательные системные поля"
                 . ($op['add'] ? ' +' . implode(' +', $op['add']) : '') . ($op['remove'] ? ' -' . implode(' -', $op['remove']) : ''),
             'card.set' => "~ {$op['process']}: карточка — блоки " . implode(', ', array_map(
-                fn ($b) => "«{$b['title']}» (" . count($b['fields']) . ')', $op['blocks']))
+                fn ($b) => "«{$b['title']}» (" . count($b['fields'])
+                    . ($b['hidden_when_empty'] ? ', пустые скрыты: ' . implode(', ', $b['hidden_when_empty']) : '') . ')',
+                $op['blocks']))
                 . '; личные настройки карточки у сотрудников сбрасываются',
             'role.set' => ($op['create'] ? '+' : '~') . " роль CRM {$op['code']} «{$op['name']}»"
                 . ($op['create'] ? '' : ': ' . implode(', ', $op['changes'])) . ' — участники: '

@@ -110,12 +110,18 @@ foreach ($types as $code => $type) {
         if (is_array($sections)) {
             $card = [];
             foreach ($sections as $section) {
-                $names = [];
+                $names = $hidden = [];
                 foreach ((array) ($section['elements'] ?? []) as $element) {
                     $name = (string) ($element['name'] ?? '');
-                    $names[] = str_starts_with($name, $ufPrefix) ? substr($name, strlen($ufPrefix)) : $name;
+                    $name = str_starts_with($name, $ufPrefix) ? substr($name, strlen($ufPrefix)) : $name;
+                    $names[] = $name;
+                    // optionFlags: 1 — «показывать всегда», 0 или нет флага — пустое скрыто в просмотре
+                    if ((int) ($element['optionFlags'] ?? 0) !== 1) {
+                        $hidden[] = $name;
+                    }
                 }
-                $card[] = ['block' => (string) ($section['name'] ?? ''), 'title' => (string) ($section['title'] ?? ''), 'fields' => $names];
+                $card[] = ['block' => (string) ($section['name'] ?? ''), 'title' => (string) ($section['title'] ?? ''),
+                    'fields' => $names, 'hidden_when_empty' => $hidden];
             }
         }
     }

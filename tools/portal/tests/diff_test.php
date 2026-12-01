@@ -118,7 +118,23 @@ test('План: карточка по спецификации целиком; �
     $spec = sampleSpec();
     $portal = portalFromSpec($spec);
     $portal['smart_processes']['TEST_REQUESTS']['card'][0]['fields'] = ['TITLE', 'PROJECT'];
-    $portal['smart_processes']['TEST_PROJECTS']['card'] = [['block' => 'main', 'title' => 'Ручная', 'fields' => ['TITLE']]];
+    $portal['smart_processes']['TEST_PROJECTS']['card'] = [['block' => 'main', 'title' => 'Ручная', 'fields' => ['TITLE'],
+        'hidden_when_empty' => []]];
+    assertSame(['card.set:TEST_REQUESTS:'], opNames(Diff::compute($spec, $portal)['ops']));
+});
+
+test('План: карточка — «показывать всегда» сравнивается, не только состав и порядок', function () {
+    $spec = sampleSpec();
+    $portal = portalFromSpec($spec);
+    // на портале поле без флага «1» (как после ручной правки или старого card.set) — пустое скрыто
+    $portal['smart_processes']['TEST_REQUESTS']['card'][1]['hidden_when_empty'] = ['APPROVED'];
+    $ops = Diff::compute($spec, $portal)['ops'];
+    assertSame(['card.set:TEST_REQUESTS:'], opNames($ops));
+    assertSame([], $ops[0]['blocks'][1]['hidden_when_empty']);
+    assertTrue(str_contains(Diff::describe($ops[0]), 'пустые скрыты: INVOICE'), Diff::describe($ops[0]));
+    // а исключение из спецификации на портале снято — тоже расхождение
+    $portal = portalFromSpec($spec);
+    $portal['smart_processes']['TEST_REQUESTS']['card'][0]['hidden_when_empty'] = [];
     assertSame(['card.set:TEST_REQUESTS:'], opNames(Diff::compute($spec, $portal)['ops']));
 });
 

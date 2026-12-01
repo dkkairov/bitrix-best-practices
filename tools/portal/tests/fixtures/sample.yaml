@@ -31,6 +31,7 @@ smart_processes:
       - block: main
         title: Заявка
         fields: [TITLE, OPPORTUNITY_WITH_CURRENCY, PROJECT, INVOICE]
+        hidden_when_empty: [INVOICE]
       - block: approval
         title: Согласование
         fields: [APPROVED]

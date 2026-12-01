@@ -110,6 +110,25 @@ test('Спецификация: опции модулей — строками, 
     assertSame('["A","B"]', Spec::optionValue(['A', 'B']));
 });
 
+test('Спецификация: карточка — поля «показывать всегда», hidden_when_empty только из полей блока', function () {
+    $card = sampleSpec()['smart_processes']['TEST_REQUESTS']['card'];
+    assertSame(['INVOICE'], $card[0]['hidden_when_empty']);
+    assertSame([], $card[1]['hidden_when_empty']);
+    $yaml = str_replace('hidden_when_empty: [INVOICE]', 'hidden_when_empty: [INVOICE, APPROVED]',
+        file_get_contents(__DIR__ . '/fixtures/sample.yaml'));
+    try {
+        specFromYaml($yaml);
+        throw new RuntimeException('ошибка не найдена');
+    } catch (PortalException $e) {
+        assertSame(1, count($e->details));
+        assertTrue(str_contains($e->details[0], 'card[0].hidden_when_empty[1]: ожидается поле из fields'), $e->details[0]);
+    }
+    // в документ (pull) пустой список не пишется
+    $doc = Spec::toDocument(sampleSpec());
+    assertTrue(!array_key_exists('hidden_when_empty', $doc['smart_processes']['TEST_REQUESTS']['card'][1]), 'пустой список');
+    assertSame(['INVOICE'], $doc['smart_processes']['TEST_REQUESTS']['card'][0]['hidden_when_empty']);
+});
+
 test('Спецификация: запись обратно (pull) и повторное чтение дают тот же канон', function () {
     $spec = sampleSpec();
     $text = Spec::dump(Spec::toDocument($spec));

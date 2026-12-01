@@ -388,7 +388,7 @@ final class Spec
                 $this->error($p, 'ожидается объект {block, title, fields}');
                 continue;
             }
-            $this->unknownKeys($block, ['block', 'title', 'fields'], $p);
+            $this->unknownKeys($block, ['block', 'title', 'fields', 'hidden_when_empty'], $p);
             $name = $block['block'] ?? null;
             if (!is_string($name) || !preg_match('/^[a-z][a-z0-9_]*$/', $name)) {
                 $this->error("{$p}.block", 'имя блока — латиница в нижнем регистре: main, initiator…');
@@ -411,7 +411,17 @@ final class Spec
                 $seenFields[$field] = $name;
                 $fields[] = $field;
             }
-            $out[] = ['block' => $name, 'title' => $this->text($block['title'] ?? null, "{$p}.title"), 'fields' => $fields];
+            // Поле карточки по умолчанию «показывать всегда»; hidden_when_empty — скрывать пустое в просмотре
+            $hidden = [];
+            foreach ((array) ($block['hidden_when_empty'] ?? []) as $j => $field) {
+                if (!is_string($field) || !in_array($field, $fields, true)) {
+                    $this->error("{$p}.hidden_when_empty[{$j}]", 'ожидается поле из fields этого блока');
+                    continue;
+                }
+                $hidden[$field] = true;
+            }
+            $out[] = ['block' => $name, 'title' => $this->text($block['title'] ?? null, "{$p}.title"), 'fields' => $fields,
+                'hidden_when_empty' => array_values(array_filter($fields, fn ($f) => isset($hidden[$f])))];
         }
         return $out;
     }
@@ -665,6 +675,11 @@ final class Spec
             }
             if (!$type['features']) {
                 unset($doc['smart_processes'][$code]['features']);
+            }
+            foreach ($type['card'] ?? [] as $i => $block) {
+                if (!$block['hidden_when_empty']) {
+                    unset($doc['smart_processes'][$code]['card'][$i]['hidden_when_empty']);
+                }
             }
             foreach ($type['remove_fields'] ?? [] as $field) {
                 $doc['smart_processes'][$code]['fields'][$field] = PortalModel::FIELD_DELETE;

@@ -121,6 +121,23 @@ function portal_apply_op(array $op, int $adminId): true|string
         case 'card.set':
             return portal_card_set($op, $adminId);
 
+        case 'required.set':
+            // Атрибут REQUIRED «на всех стадиях» (как галочка «обязательное» в карточке); имя — поле карточки
+            $factory = portal_factory($op['process']);
+            $scope = \Bitrix\Crm\Attribute\FieldAttributeManager::getEntityScopeByCategory(portal_category($factory)->getId());
+            $required = \Bitrix\Crm\Attribute\FieldAttributeType::REQUIRED;
+            foreach ($op['remove'] as $name) {
+                \Bitrix\Crm\Attribute\FieldAttributeManager::removeEntityConfiguration($required, $name,
+                    $factory->getEntityTypeId(), $scope);
+            }
+            foreach ($op['add'] as $name) {
+                \Bitrix\Crm\Attribute\FieldAttributeManager::saveEntityConfiguration(['typeId' => $required,
+                    'groups' => [['phaseGroupTypeId' => \Bitrix\Crm\Attribute\FieldAttributePhaseGroupType::ALL]]],
+                    $name, $factory->getEntityTypeId(), $scope);
+            }
+            \Bitrix\Crm\Attribute\FieldAttributeManager::invalidateRuntimeCache($factory->getEntityTypeId(), $scope);
+            return true;
+
         case 'role.set':
             return portal_role_set($op);
 

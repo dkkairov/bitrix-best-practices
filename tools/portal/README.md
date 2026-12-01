@@ -70,6 +70,7 @@ smart_processes:                  # по символьному коду тип�
     fields:                       # код → UF_CRM_<ID типа>_<код>
       PROJECT: {label: Проект, type: crm, required: true, link: [D16_PROJECTS]}
       INVOICE: {label: Счёт, type: file, required: true}
+    required_system: [OPPORTUNITY_WITH_CURRENCY]   # системные поля, обязательные на всех стадиях
     card:                         # общая карточка (scope C): блоки и поля по порядку
       - {block: initiator, title: Инициатор, fields: [TITLE, PROJECT, OPPORTUNITY_WITH_CURRENCY, INVOICE]}
 crm_roles:                        # роли CRM по символьному коду (CODE)
@@ -103,14 +104,24 @@ modules:                          # только d16.*; значения хра�
 `OPPORTUNITY_WITH_CURRENCY`…). Задана — переписывается целиком, личные настройки карточки у сотрудников
 сбрасываются (иначе они перекрыли бы общую). Не задана — не трогается.
 
+**Обязательные системные поля** (`required_system`) — атрибут «обязательное на всех стадиях»
+(`FieldAttributeManager`, область воронки по умолчанию `category_<id>`), как галочка в карточке. Имя — поле
+карточки: «Сумма и валюта» — `OPPORTUNITY_WITH_CURRENCY`; под именем `OPPORTUNITY` ядро обязательность не
+проверяет (проверено на стенде: `Operation::checkFields`). Список задан — ведётся ровно он; не задан — не
+трогается. Свои поля делаются обязательными через `required: true` у поля. Обязательность на части стадий
+CLI не ведёт — замечание.
+
 **Роли CRM.** Роль — целиком: участники и права ровно как в спецификации (права вне `READ…TRANSITION`,
 например скрытие суммы, сохраняются). Уровни: `none, self, department, subdepartments, open, all`.
 Права: `READ, ADD, WRITE, DELETE, EXPORT, IMPORT, AUTOMATION` — уровнем; `TRANSITION` (переход на стадию) —
 `any`, `blocked`, `inherit` или список стадий. Короткая форма `READ: all` = `{default: all}`;
 `stages` — переопределение на стадии (для `TRANSITION` — из какой стадии куда можно). Незаданное право —
-`none`; **незаданный `TRANSITION` портал трактует по-своему — задавайте явно**. Сущность прав — код
-смарт-процесса (воронка по умолчанию) или `LEAD, DEAL, CONTACT, COMPANY, QUOTE, SMART_INVOICE, CONFIG`.
-Участники — только группы по коду (`group:<STRING_ID>`).
+`none`, незаданный `TRANSITION` — `blocked` (умолчание ядра: `Transition::getDefaultSettings`; строку
+`blocked` ядро может и не хранить, поэтому в каноне `blocked` и «не задано» — одно). Сущность прав — код
+смарт-процесса (воронка по умолчанию), `LEAD, DEAL, CONTACT, COMPANY, QUOTE, SMART_INVOICE, CONFIG` или
+сущность, уже известная ролям портала. Права ролей складываются: у кого несколько ролей — наибольшее.
+Участники — только группы по коду (`group:<STRING_ID>`): свои `D16_*` или штатные вроде `group:EMPLOYEES_s1`
+(«Сотрудники»). «Всех пользователей» (`AU`, `UA`) CRM среди кодов доступа не видит — только через группу.
 
 **YAML и булевы.** YAML 1.1 читает `ON, OFF, YES, NO, Y, N` как булевы: такой код в ключе берите в кавычки
 (`"ON": …`) — иначе `check` сообщит об ошибке.

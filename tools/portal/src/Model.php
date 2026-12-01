@@ -57,6 +57,9 @@ final class PortalModel
     public const CODE_PATTERN = '/^[A-Z][A-Z0-9_]{0,49}$/';
 
     /** Код поля: суффикс UF_CRM_<ID типа>_; у полей, заведённых мастером, — цифры. */
+    /** Символьный код группы портала в участниках роли: свои D16_* и штатные вроде EMPLOYEES_s1 («Сотрудники»). */
+    public const GROUP_REF_PATTERN = '/^[A-Za-z][A-Za-z0-9_]{0,49}$/';
+
     public const FIELD_CODE_PATTERN = '/^[A-Z0-9][A-Z0-9_]{0,29}$/';
 
     public static function ufName(int $typeId, string $code): string

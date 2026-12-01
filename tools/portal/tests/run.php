@@ -80,7 +80,8 @@ function portalFromSpec(array $spec): array
             $stages[] = $stage + ['color' => '#ACE9FB', 'items' => 0];
         }
         $state['smart_processes'][$code] = ['title' => $type['title'], 'features' => $type['features'],
-            'stages' => $stages, 'fields' => $fields, 'card' => $type['card']];
+            'stages' => $stages, 'fields' => $fields, 'card' => $type['card'],
+            'required_system' => $type['required_system'] ?? []];
     }
     foreach ($spec['modules'] as $module => $options) {
         $state['modules'][$module] = ['installed' => true, 'options' => $options];

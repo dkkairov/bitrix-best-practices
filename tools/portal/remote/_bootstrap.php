@@ -116,7 +116,7 @@ function portal_groups(): array
     $rs = \CGroup::GetList('id', 'asc', []);
     while ($g = $rs->Fetch()) {
         $code = (string) $g['STRING_ID'];
-        if ($code !== '' && preg_match(PortalModel::CODE_PATTERN, $code)) {
+        if ($code !== '' && preg_match(PortalModel::GROUP_REF_PATTERN, $code)) {
             $out[$code] = ['id' => (int) $g['ID'], 'name' => (string) $g['NAME'], 'description' => (string) $g['DESCRIPTION']];
         }
     }

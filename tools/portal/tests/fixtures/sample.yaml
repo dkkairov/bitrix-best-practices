@@ -26,6 +26,7 @@ smart_processes:
       PROJECT: {label: Проект, type: crm, required: true, link: [TEST_PROJECTS]}
       INVOICE: {label: Счёт на оплату, type: file, required: true}
       APPROVED: {label: Согласовано, type: boolean}
+    required_system: [OPPORTUNITY_WITH_CURRENCY]
     card:
       - block: main
         title: Заявка

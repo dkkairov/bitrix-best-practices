@@ -18,7 +18,7 @@ test('План: на пустом портале — «создать всё», 
         'stage.delete:TEST_REQUESTS:PREPARATION', 'stage.delete:TEST_REQUESTS:CLIENT',
         'stages.order:TEST_REQUESTS:',
         'field.create:TEST_REQUESTS:APPROVED', 'field.create:TEST_REQUESTS:INVOICE', 'field.create:TEST_REQUESTS:PROJECT',
-        'card.set:TEST_REQUESTS:',
+        'card.set:TEST_REQUESTS:', 'required.set:TEST_REQUESTS:',
         'role.set::TEST_TREASURER',
         'option.set:d16.registry:enabled', 'option.set:d16.registry:pairs',
     ];
@@ -195,7 +195,7 @@ test('План: у каждой операции — строка для чел�
         assertTrue(!str_starts_with($text, '{'), "нет описания для {$op['op']}");
         $seen[$op['op']] = true;
     }
-    assertSame(15, count($seen), 'покрыты все виды операций: ' . implode(', ', array_keys($seen)));
+    assertSame(16, count($seen), 'покрыты все виды операций: ' . implode(', ', array_keys($seen)));
 });
 
 test('Стадия: смена семантики видна в плане (рабочая, прочитанная как провальная)', function () {
@@ -229,4 +229,50 @@ test('Роль: права на сущность, которая уже есть
     assertSame([], $diff['errors']);
     $spec['crm_roles']['HEAD']['permissions']['NO_SUCH'] = ['READ' => ['default' => 'all', 'stages' => []]];
     assertSame(1, count(Diff::compute($spec, $portal)['errors']), 'неизвестная сущность — по-прежнему ошибка');
+});
+
+test('Обязательные системные поля: добавить, снять, совпадение — без операций', function () {
+    $spec = sampleSpec();
+    assertSame(['OPPORTUNITY_WITH_CURRENCY'], $spec['smart_processes']['TEST_REQUESTS']['required_system']);
+    assertSame(null, $spec['smart_processes']['TEST_PROJECTS']['required_system'], 'не задано — не ведётся');
+    $portal = portalFromSpec($spec);
+    assertSame([], Diff::compute($spec, $portal)['ops']);
+    $portal['smart_processes']['TEST_REQUESTS']['required_system'] = ['ASSIGNED_BY_ID'];
+    $portal['smart_processes']['TEST_PROJECTS']['required_system'] = ['ASSIGNED_BY_ID'];
+    $ops = Diff::compute($spec, $portal)['ops'];
+    assertSame(['required.set:TEST_REQUESTS:'], opNames($ops), 'у TEST_PROJECTS не задано — не трогаем');
+    assertSame(['OPPORTUNITY_WITH_CURRENCY'], $ops[0]['add']);
+    assertSame(['ASSIGNED_BY_ID'], $ops[0]['remove']);
+});
+
+test('Обязательные системные поля: OPPORTUNITY и UF_ — ошибка с подсказкой', function () {
+    assertThrows(fn () => specFromYaml("smart_processes:
+  X_TYPE:
+    title: X
+    required_system: [OPPORTUNITY]
+"),
+        'OPPORTUNITY_WITH_CURRENCY');
+    assertThrows(fn () => specFromYaml("smart_processes:
+  X_TYPE:
+    title: X
+    required_system: [UF_CRM_5_X]
+"),
+        'required: true');
+});
+
+test('Роль: участник — штатная группа портала с кодом в нижнем регистре (EMPLOYEES_s1)', function () {
+    $spec = sampleSpec();
+    $spec['crm_roles']['TEST_TREASURER']['members'] = ['group:EMPLOYEES_s1'];
+    $portal = portalFromSpec(sampleSpec());
+    assertSame(1, count(Diff::compute($spec, $portal)['errors']), 'группы нет на портале — ошибка');
+    $portal['groups']['EMPLOYEES_s1'] = ['name' => 'Сотрудники', 'description' => '', 'members' => 40];
+    $diff = Diff::compute($spec, $portal);
+    assertSame([], $diff['errors']);
+    assertSame(['role.set::TEST_TREASURER'], opNames($diff['ops']));
+    $parsed = specFromYaml("crm_roles:
+  R_ONE:
+    name: R
+    members: [group:EMPLOYEES_s1]
+");
+    assertSame(['group:EMPLOYEES_s1'], $parsed['crm_roles']['R_ONE']['members']);
 });

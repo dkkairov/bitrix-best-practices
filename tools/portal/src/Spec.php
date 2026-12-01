@@ -147,9 +147,9 @@ final class Spec
     {
         if (!is_array($raw)) {
             $this->error($path, 'ожидается объект {title, features, stages, fields, card}');
-            return ['title' => '', 'features' => [], 'stages' => null, 'fields' => [], 'card' => null];
+            return ['title' => '', 'features' => [], 'stages' => null, 'fields' => [], 'card' => null, 'required_system' => null];
         }
-        $this->unknownKeys($raw, ['title', 'features', 'stages', 'fields', 'card'], $path);
+        $this->unknownKeys($raw, ['title', 'features', 'stages', 'fields', 'card', 'required_system'], $path);
         $features = [];
         foreach ((array) ($raw['features'] ?? []) as $key => $value) {
             if (!isset(PortalModel::FEATURES[$key])) {
@@ -180,8 +180,33 @@ final class Spec
             $fields[$code] = $this->field($field, "{$path}.fields.{$code}");
         }
         $card = array_key_exists('card', $raw) ? $this->card($raw['card'], "{$path}.card") : null;
+        $required = array_key_exists('required_system', $raw)
+            ? $this->requiredSystem($raw['required_system'], "{$path}.required_system") : null;
         return ['title' => $this->text($raw['title'] ?? null, "{$path}.title"), 'features' => $features,
-            'stages' => $stages, 'fields' => $fields, 'card' => $card];
+            'stages' => $stages, 'fields' => $fields, 'card' => $card, 'required_system' => $required];
+    }
+
+    /** Системные поля, обязательные на всех стадиях (имя поля карточки: OPPORTUNITY_WITH_CURRENCY, не OPPORTUNITY). */
+    private function requiredSystem(mixed $raw, string $path): array
+    {
+        if (!is_array($raw) || !array_is_list($raw)) {
+            $this->error($path, 'ожидается список системных полей, например [OPPORTUNITY_WITH_CURRENCY]');
+            return [];
+        }
+        $out = [];
+        foreach ($raw as $i => $name) {
+            if (!is_string($name) || !preg_match(PortalModel::CODE_PATTERN, $name) || str_starts_with($name, 'UF_')) {
+                $this->error("{$path}[{$i}]", 'системное поле карточки; обязательность своих полей — required: true у поля');
+            } elseif ($name === 'OPPORTUNITY' || $name === 'CURRENCY_ID') {
+                $this->error("{$path}[{$i}]", 'сумма и валюта — одно поле карточки OPPORTUNITY_WITH_CURRENCY:'
+                    . ' под именем OPPORTUNITY ядро обязательность не проверяет');
+            } else {
+                $out[] = $name;
+            }
+        }
+        $out = array_values(array_unique($out));
+        sort($out);
+        return $out;
     }
 
     private function stages(mixed $raw, string $path): array
@@ -356,8 +381,9 @@ final class Spec
         $this->unknownKeys($raw, ['name', 'members', 'permissions'], $path);
         $members = [];
         foreach ((array) ($raw['members'] ?? []) as $i => $member) {
-            if (!is_string($member) || !preg_match('/^group:[A-Z][A-Z0-9_]*$/', $member)) {
-                $this->error("{$path}.members[{$i}]", 'участник — группа по символьному коду, например group:D16_TREASURER; здесь '
+            if (!is_string($member) || !str_starts_with($member, 'group:')
+                || !preg_match(PortalModel::GROUP_REF_PATTERN, substr($member, strlen('group:')))) {
+                $this->error("{$path}.members[{$i}]", 'участник — группа по символьному коду, например group:D16_TREASURER или group:EMPLOYEES_s1; здесь '
                     . json_encode($member, JSON_UNESCAPED_UNICODE));
                 continue;
             }
@@ -445,10 +471,12 @@ final class Spec
         foreach ($permissions as $entity => $perms) {
             foreach ($perms as $perm => $value) {
                 $default = $value['default'] ?? null;
-                if ($perm !== PortalModel::TRANSITION && $default === 'none') {
+                // Умолчание ядра не хранится: у уровней — none, у TRANSITION — blocked (Transition::getDefaultSettings;
+                // без строки переходов нет — StagePermissions), и ядро само выкидывает строку «-» = BLOCKED
+                if ($default === ($perm === PortalModel::TRANSITION ? 'blocked' : 'none')) {
                     $default = null;
                 }
-                $effective = $default ?? ($perm === PortalModel::TRANSITION ? null : 'none');
+                $effective = $default ?? ($perm === PortalModel::TRANSITION ? 'blocked' : 'none');
                 $stages = [];
                 foreach ($value['stages'] ?? [] as $stage => $stageValue) {
                     if ($stageValue !== $effective && $stageValue !== 'inherit') {
@@ -525,8 +553,8 @@ final class Spec
             }
         }
         foreach ($doc['smart_processes'] ?? [] as $code => $type) {
-            foreach (['stages', 'card'] as $key) {
-                if ($type[$key] === null) {
+            foreach (['stages', 'card', 'required_system'] as $key) {
+                if (($type[$key] ?? null) === null) {
                     unset($doc['smart_processes'][$code][$key]);
                 }
             }

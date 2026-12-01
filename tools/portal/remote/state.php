@@ -113,8 +113,32 @@ foreach ($types as $code => $type) {
         }
     }
 
+    // обязательные системные поля: атрибут REQUIRED «на всех стадиях» воронки по умолчанию (UF — через MANDATORY)
+    $requiredSystem = [];
+    if ($category) {
+        $scope = \Bitrix\Crm\Attribute\FieldAttributeManager::getEntityScopeByCategory($category->getId());
+        foreach (\Bitrix\Crm\Attribute\FieldAttributeManager::getEntityConfigurations($factory->getEntityTypeId(), $scope)
+                 as $name => $configs) {
+            if (str_starts_with((string) $name, 'UF_')) {
+                continue;
+            }
+            foreach ($configs as $config) {
+                if ((int) $config['typeId'] !== \Bitrix\Crm\Attribute\FieldAttributeType::REQUIRED) {
+                    continue;
+                }
+                $groups = array_column($config['groups'], 'phaseGroupTypeId');
+                if (in_array(\Bitrix\Crm\Attribute\FieldAttributePhaseGroupType::ALL, array_map('intval', $groups), true)) {
+                    $requiredSystem[] = (string) $name;
+                } else {
+                    $state['unmanaged'][] = "{$code}: поле {$name} обязательно только на части стадий — CLI это не ведёт";
+                }
+            }
+        }
+    }
+    sort($requiredSystem);
+
     $state['smart_processes'][$code] = ['title' => (string) $type->getTitle(), 'features' => $features,
-        'stages' => $stages, 'fields' => $fields, 'card' => $card];
+        'stages' => $stages, 'fields' => $fields, 'card' => $card, 'required_system' => $requiredSystem];
 }
 ksort($state['smart_processes']);
 

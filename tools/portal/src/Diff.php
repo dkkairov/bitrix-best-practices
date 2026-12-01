@@ -62,6 +62,12 @@ final class Diff
             if ($type['card'] !== null && $type['card'] !== $live['card']) {
                 $cards[] = ['op' => 'card.set', 'process' => $code, 'blocks' => $type['card']];
             }
+            $have = $live['required_system'] ?? [];
+            if ($type['required_system'] !== null && $type['required_system'] !== $have) {
+                $cards[] = ['op' => 'required.set', 'process' => $code,
+                    'add' => array_values(array_diff($type['required_system'], $have)),
+                    'remove' => array_values(array_diff($have, $type['required_system']))];
+            }
         }
         array_push($this->ops, ...$cards);
         foreach ($desired['crm_roles'] as $code => $role) {
@@ -110,6 +116,7 @@ final class Diff
         if ($have === null) {
             $this->ops[] = ['op' => 'type.create', 'code' => $code, 'title' => $want['title'], 'features' => $want['features']];
             return ['title' => $want['title'], 'features' => $want['features'], 'fields' => [], 'card' => null,
+                'required_system' => [],
                 'stages' => array_map(fn ($c) => ['code' => $c, 'name' => '', 'semantics' => match ($c) {
                     'SUCCESS' => 'success', 'FAIL' => 'fail', default => 'process'}, 'items' => 0], PortalModel::DEFAULT_STAGES)];
         }
@@ -285,6 +292,8 @@ final class Diff
             'stages.order' => "~ {$op['process']}: порядок стадий " . implode(' → ', $op['order']),
             'field.create' => "+ {$op['process']}: поле {$op['code']} «{$op['label']}» ({$op['field_type']})",
             'field.update' => "~ {$op['process']}: поле {$op['code']} «{$op['label']}»: " . implode(', ', $op['changes']),
+            'required.set' => "~ {$op['process']}: обязательные системные поля"
+                . ($op['add'] ? ' +' . implode(' +', $op['add']) : '') . ($op['remove'] ? ' -' . implode(' -', $op['remove']) : ''),
             'card.set' => "~ {$op['process']}: карточка — блоки " . implode(', ', array_map(
                 fn ($b) => "«{$b['title']}» (" . count($b['fields']) . ')', $op['blocks']))
                 . '; личные настройки карточки у сотрудников сбрасываются',

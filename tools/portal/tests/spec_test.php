@@ -22,7 +22,7 @@ test('Спецификация: права — короткая и полная 
     assertSame(['default' => 'all', 'stages' => []], $perms['READ']);
     assertSame(['default' => null, 'stages' => ['PAID' => 'all']], $perms['WRITE']);
     assertTrue(!isset($perms['DELETE']), 'DELETE: none — то же, что нет права');
-    assertSame(['default' => 'blocked', 'stages' => ['APPROVAL' => ['PAID']]], $perms['TRANSITION']);
+    assertSame(['default' => null, 'stages' => ['APPROVAL' => ['PAID']]], $perms['TRANSITION']);
 });
 
 test('Спецификация: канон прав — переопределение, равное умолчанию, и inherit лишние', function () {
@@ -154,4 +154,12 @@ test('pull: невыразимое в спецификации пропуска�
     assertTrue(isset($pulled['smart_processes']['TEST_REQUESTS']), 'остальное на месте');
     assertSame(['crm_roles.ADMIN', 'smart_processes.BX_SMART_INVOICE'], array_keys($result['skipped']));
     assertSame([], Diff::compute($pulled, $portal)['ops'], 'снимок совпадает с порталом');
+});
+
+test('Права: TRANSITION blocked — умолчание ядра, как none у уровней (строку «-» ядро не хранит)', function () {
+    $a = specFromYaml("crm_roles:\n  R_ONE:\n    name: R\n    permissions:\n      DEAL: {READ: all, TRANSITION: {default: blocked, stages: {NEW: [WON], LOSE: blocked}}}\n");
+    $b = specFromYaml("crm_roles:\n  R_ONE:\n    name: R\n    permissions:\n      DEAL: {READ: all, TRANSITION: {stages: {NEW: [WON]}}}\n");
+    assertSame($b['crm_roles'], $a['crm_roles']);
+    $c = specFromYaml("crm_roles:\n  R_ONE:\n    name: R\n    permissions:\n      DEAL: {READ: all, TRANSITION: blocked}\n");
+    assertSame(['DEAL' => ['READ' => ['default' => 'all', 'stages' => []]]], $c['crm_roles']['R_ONE']['permissions']);
 });

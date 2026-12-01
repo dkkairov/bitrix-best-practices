@@ -277,3 +277,59 @@ test('Роль: участник — штатная группа портала 
 ");
     assertSame(['group:EMPLOYEES_s1'], $parsed['crm_roles']['R_ONE']['members']);
 });
+
+/** Портал со смарт-процессами P_PAY (тип 5, entityTypeId 1040) и P_REG (тип 7, 1044) и модулем d16.approval. */
+function approvalPortal(array $spec, ?string $option): array
+{
+    $portal = portalFromSpec($spec);
+    $portal['smart_processes']['P_PAY']['ids'] = ['entity_type_id' => 1040, 'type_id' => 5, 'stage_prefix' => ''];
+    $portal['smart_processes']['P_REG']['ids'] = ['entity_type_id' => 1044, 'type_id' => 7, 'stage_prefix' => ''];
+    $portal['modules']['d16.approval'] = ['installed' => true, 'options' => $option === null ? [] : ['types' => $option]];
+    return $portal;
+}
+
+function approvalSpec(): array
+{
+    return specFromYaml(<<<'YAML'
+smart_processes:
+  P_PAY:
+    title: Платежи
+    features: {stages: false}
+    fields:
+      PROJECT: {label: Проект, type: string}
+      APPROVED: {label: Согласовал, type: boolean}
+  P_REG: {title: Реестры, features: {stages: false}, fields: {PLANNED: {label: Дата, type: date}}}
+modules:
+  d16.approval:
+    types:
+      - {entityTypeId: "{{smart:P_PAY}}", flagFields: ["{{field:P_PAY/APPROVED}}"],
+         headerFields: ["{{field:P_PAY/PROJECT}}", OPPORTUNITY_WITH_CURRENCY], tabTitle: "Лист {{smart:P_REG}}"}
+      - {entityTypeId: "{{smart:P_REG}}", headerFields: ["{{field:P_REG/PLANNED}}"]}
+YAML);
+}
+
+test('План: опция модуля — коды спецификации переводятся в ID типа и UF-поля портала', function () {
+    $spec = approvalSpec();
+    $ops = Diff::compute($spec, approvalPortal($spec, null))['ops'];
+    assertSame(['option.set:d16.approval:types'], opNames($ops));
+    assertSame('[{"entityTypeId":1040,"flagFields":["UF_CRM_5_APPROVED"],"headerFields":["UF_CRM_5_PROJECT","OPPORTUNITY_WITH_CURRENCY"],'
+        . '"tabTitle":"Лист 1044"},{"entityTypeId":1044,"headerFields":["UF_CRM_7_PLANNED"]}]', $ops[0]['value']);
+});
+
+test('План: опция модуля после apply — изменений нет (сравнение после перевода кодов)', function () {
+    $spec = approvalSpec();
+    $applied = Diff::compute($spec, approvalPortal($spec, null))['ops'][0]['value'];
+    assertSame([], Diff::compute($spec, approvalPortal($spec, $applied))['ops']);
+});
+
+test('План: типа или поля из опции ещё нет на портале — сравнение откладывается, не ошибка', function () {
+    $spec = approvalSpec();
+    $portal = approvalPortal($spec, null);
+    unset($portal['smart_processes']['P_REG']['ids']);
+    $diff = Diff::compute($spec, $portal);
+    assertSame([], array_values(array_filter(opNames($diff['ops']), fn ($n) => str_starts_with($n, 'option.set'))));
+    assertTrue(str_contains(implode("\n", $diff['notes']), 'd16.approval: types — смарт-процесса P_REG ещё нет на портале'), implode("\n", $diff['notes']));
+    $portal = approvalPortal($spec, null);
+    unset($portal['smart_processes']['P_PAY']['fields']['PROJECT']);
+    assertTrue(str_contains(implode("\n", Diff::compute($spec, $portal)['notes']), 'поля P_PAY/PROJECT ещё нет на портале'), 'поле');
+});

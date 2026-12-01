@@ -87,7 +87,7 @@ crm_roles:                        # роли CRM по символьному к�
         READ: all
         WRITE: {default: none, stages: {PAID: all}}
         TRANSITION: {default: blocked, stages: {ON_PAYMENT: [PAID]}}
-modules:                          # только d16.*; значения хранятся строками (true → Y, список → JSON)
+modules:                          # только d16.*; строки (true → Y, список → JSON); ID — {{smart:…}}, {{field:…}}
   d16.registry: {enabled: true}
 ```
 
@@ -175,6 +175,22 @@ bizproc:
   `@@PORTAL-TEMPLATE:КОД@@` в плане).
 - Если основной план что-то создаёт (поле, стадию, группу), а шаблон без этого не собирается, — замечание
   «повторите plan после apply»: на пустом портале шаблоны и роботы выкладываются вторым проходом.
+
+**Опции модулей** (раздел `modules`). Значения хранятся строками (`true` → `Y`, список и объект → JSON). ID
+портала в опции не пишут — плейсхолдеры: `{{smart:D16_PAYMENTS}}` — ID типа (entityTypeId), `{{field:D16_PAYMENTS/PROJECT}}`
+— `UF_CRM_<ID>_PROJECT`. `"{{smart:…}}"` целиком в строке становится числом (модули ждут ID целым). `check`
+проверяет коды по спецификации, `plan` переводит их по живому порталу и сравнивает уже готовое значение;
+типа или поля ещё нет на портале — замечание «сравню после apply». Системные поля (`OPPORTUNITY_WITH_CURRENCY`,
+`ASSIGNED_BY_ID`) пишутся как есть. `pull` выгружает опции значениями портала (с ID) — плейсхолдеры в
+спецификацию возвращают руками.
+```yaml
+modules:
+  d16.approval:
+    types:
+      - entityTypeId: "{{smart:D16_PAYMENTS}}"
+        flagFields: ["{{field:D16_PAYMENTS/APPROVED_PM}}"]
+        headerFields: ["{{field:D16_PAYMENTS/PROJECT}}", OPPORTUNITY_WITH_CURRENCY]
+```
 
 **YAML и булевы.** YAML 1.1 читает `ON, OFF, YES, NO, Y, N` как булевы: такой код в ключе берите в кавычки
 (`"ON": …`) — иначе `check` сообщит об ошибке.

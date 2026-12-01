@@ -100,7 +100,7 @@ final class Spec
         foreach ($this->codeMap($raw['crm_roles'] ?? [], 'crm_roles') as $code => $role) {
             $out['crm_roles'][$code] = $this->role($role, "crm_roles.{$code}", $out['smart_processes']);
         }
-        $out['modules'] = $this->modules($raw['modules'] ?? []);
+        $out['modules'] = $this->modules($raw['modules'] ?? [], $out['smart_processes']);
         $out['bizproc'] = Bizproc::normalize($raw['bizproc'] ?? null, $out['smart_processes'],
             fn (string $path, string $message) => $this->error($path, $message));
         return $out;
@@ -541,7 +541,7 @@ final class Spec
         return $out;
     }
 
-    private function modules(mixed $raw): array
+    private function modules(mixed $raw, array $types): array
     {
         if (!is_array($raw) || ($raw && array_is_list($raw))) {
             $this->error('modules', 'ожидается объект {d16.модуль: {опция: значение}}');
@@ -564,6 +564,11 @@ final class Spec
                     continue;
                 }
                 $out[$module][$name] = self::optionValue($value);
+                foreach (self::optionPlaceholders($out[$module][$name]) as [$kind, $ref]) {
+                    if ($problem = self::placeholderProblem($kind, $ref, $types)) {
+                        $this->error("modules.{$module}.{$name}", "{{{$kind}:{$ref}}} — {$problem}");
+                    }
+                }
             }
             ksort($out[$module]);
         }
@@ -580,6 +585,62 @@ final class Spec
             $value === null => '',
             default => (string) $value,
         };
+    }
+
+    /**
+     * Плейсхолдеры в опции модуля — коды спецификации вместо ID портала: {{smart:КОД}} → ID типа (entityTypeId),
+     * {{field:КОД/ПОЛЕ}} → UF_CRM_<ID>_ПОЛЕ. Разрешает Diff по живому порталу (self::resolveOption).
+     *
+     * @return list<array{0: string, 1: string}> вид и ссылка
+     */
+    public static function optionPlaceholders(string $value): array
+    {
+        preg_match_all('/\{\{([a-z]+):([^{}]*)\}\}/', $value, $m, PREG_SET_ORDER);
+        return array_map(fn ($match) => [$match[1], $match[2]], $m);
+    }
+
+    private static function placeholderProblem(string $kind, string $ref, array $types): ?string
+    {
+        if ($kind === 'smart') {
+            return isset($types[$ref]) ? null : 'нет такого смарт-процесса в спецификации';
+        }
+        if ($kind !== 'field') {
+            return 'в опциях модулей есть только {{smart:КОД}} и {{field:КОД/ПОЛЕ}}';
+        }
+        [$type, $field] = array_pad(explode('/', $ref, 2), 2, null);
+        if ($field === null) {
+            return 'поле — с кодом смарт-процесса: {{field:КОД/ПОЛЕ}}';
+        }
+        if (!isset($types[$type])) {
+            return 'нет такого смарт-процесса в спецификации';
+        }
+        return isset($types[$type]['fields'][$field]) ? null : "у {$type} нет поля {$field} в спецификации";
+    }
+
+    /**
+     * Опция модуля с плейсхолдерами → значение для этого портала. "{{smart:КОД}}" целиком в JSON-строке
+     * становится числом (модули ждут entityTypeId целым), внутри строки — цифрами.
+     *
+     * @throws PortalException типа или поля ещё нет на портале (создаст apply)
+     */
+    public static function resolveOption(string $value, array $live): string
+    {
+        return (string) preg_replace_callback('/("?)\{\{(smart|field):([^{}]*)\}\}("?)/', function (array $m) use ($live): string {
+            [, $open, $kind, $ref, $close] = $m;
+            [$code, $field] = array_pad(explode('/', $ref, 2), 2, null);
+            $ids = $live['smart_processes'][$code]['ids'] ?? null;
+            if ($ids === null) {
+                throw new PortalException("смарт-процесса {$code} ещё нет на портале");
+            }
+            if ($kind === 'smart') {
+                $id = (string) $ids['entity_type_id'];
+                return $open === '"' && $close === '"' ? $id : $open . $id . $close;
+            }
+            if (!isset($live['smart_processes'][$code]['fields'][$field])) {
+                throw new PortalException("поля {$code}/{$field} ещё нет на портале");
+            }
+            return $open . PortalModel::ufName((int) $ids['type_id'], (string) $field) . $close;
+        }, $value);
     }
 
     // --- обратно: канонический вид → текст спецификации (для pull) -------------------------------

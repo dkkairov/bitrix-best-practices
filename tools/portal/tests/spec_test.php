@@ -163,3 +163,14 @@ test('Права: TRANSITION blocked — умолчание ядра, как non
     $c = specFromYaml("crm_roles:\n  R_ONE:\n    name: R\n    permissions:\n      DEAL: {READ: all, TRANSITION: blocked}\n");
     assertSame(['DEAL' => ['READ' => ['default' => 'all', 'stages' => []]]], $c['crm_roles']['R_ONE']['permissions']);
 });
+
+test('Спецификация: плейсхолдеры в опциях модулей проверяются по кодам спецификации', function () {
+    $yaml = "smart_processes:\n  P_PAY: {title: Платежи, features: {stages: false}, fields: {PROJECT: {label: Проект, type: string}}}\n"
+        . "modules:\n  d16.approval:\n    types: [{entityTypeId: \"{{smart:%s}}\", headerFields: [\"{{field:%s}}\"]}]\n";
+    specFromYaml(sprintf($yaml, 'P_PAY', 'P_PAY/PROJECT'));
+    assertThrows(fn () => specFromYaml(sprintf($yaml, 'P_NONE', 'P_PAY/PROJECT')), '{{smart:P_NONE}} — нет такого смарт-процесса', 'тип');
+    assertThrows(fn () => specFromYaml(sprintf($yaml, 'P_PAY', 'P_PAY/NOPE')), '{{field:P_PAY/NOPE}} — у P_PAY нет поля NOPE', 'поле');
+    assertThrows(fn () => specFromYaml(sprintf($yaml, 'P_PAY', 'PROJECT')), 'поле — с кодом смарт-процесса', 'без процесса');
+    assertThrows(fn () => specFromYaml(str_replace('{{smart:%s}}', '{{stage:%s}}', sprintf(str_replace('{{smart:%s}}', '{{stage:P_PAY}}', $yaml), 'P_PAY/PROJECT'))),
+        'есть только {{smart:КОД}} и {{field:КОД/ПОЛЕ}}', 'чужой вид');
+});

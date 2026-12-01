@@ -74,7 +74,7 @@ final class Diff
             $this->role($code, $role, $actual['crm_roles'][$code] ?? null, $desired, $actual);
         }
         foreach ($desired['modules'] as $module => $options) {
-            $this->module($module, $options, $actual['modules'][$module] ?? null);
+            $this->module($module, $options, $actual['modules'][$module] ?? null, $actual);
         }
         foreach ($actual['unmanaged'] ?? [] as $note) {
             $this->notes[] = $note;
@@ -272,13 +272,19 @@ final class Diff
             ]))];
     }
 
-    private function module(string $module, array $options, ?array $have): void
+    private function module(string $module, array $options, ?array $have, array $actual): void
     {
         if ($have === null || !$have['installed']) {
             $this->errors[] = "модуль {$module} не установлен на портале — сначала выложите и установите его";
             return;
         }
         foreach ($options as $name => $value) {
+            try {
+                $value = Spec::resolveOption($value, $actual);   // коды спецификации → ID и UF этого портала
+            } catch (PortalException $e) {
+                $this->notes[] = "{$module}: {$name} — {$e->getMessage()}, сравню после apply (повторите plan)";
+                continue;
+            }
             if (($have['options'][$name] ?? null) !== $value) {
                 $this->ops[] = ['op' => 'option.set', 'module' => $module, 'name' => $name, 'value' => $value,
                     'was' => $have['options'][$name] ?? null];

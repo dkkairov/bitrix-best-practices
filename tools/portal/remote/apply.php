@@ -40,8 +40,7 @@ function portal_apply_op(array $op, int $adminId): true|string
                 $row = $info[strtoupper($lid)] ?? $info['DEFAULT'];
                 $lang[$lid] = array_intersect_key($row, array_flip(['FULL_NAME', 'FORMAT_STRING', 'DEC_POINT',
                     'THOUSANDS_VARIANT', 'DECIMALS'])) + ['HIDE_ZERO' => 'Y'];
-                // Классификатор отдаёт шаблон «#VALUE#», а хранимый формат ждёт «#»: иначе в суммах «1 000VALUE1 000»
-                $lang[$lid]['FORMAT_STRING'] = str_replace('#VALUE#', '#', $lang[$lid]['FORMAT_STRING']);
+                $lang[$lid]['FORMAT_STRING'] = PortalModel::currencyFormat($lang[$lid]['FORMAT_STRING']);
             }
             // Курс 1:1 — курсы CLI не ведёт (решение 0004: суммы без пересчёта)
             $ok = \CCurrency::Add(['CURRENCY' => $op['code'], 'NUMCODE' => $info['NUM_CODE'] ?? '', 'AMOUNT' => 1,
@@ -53,6 +52,14 @@ function portal_apply_op(array $op, int $adminId): true|string
             \CCrmCurrency::SetAccountCurrencyID($op['code']);
             return \Bitrix\Currency\CurrencyManager::getBaseCurrency() === $op['code']
                 ? true : "базовая валюта не сменилась на {$op['code']}";
+
+        case 'currency.format':
+            foreach ($op['formats'] as $lid => $format) {
+                if (!\CCurrencyLang::Update($op['code'], $lid, ['FORMAT_STRING' => $format])) {
+                    return "валюта {$op['code']} ({$lid}): формат суммы: " . portal_errors(null);
+                }
+            }
+            return true;
 
         case 'group.create':
         case 'group.update':

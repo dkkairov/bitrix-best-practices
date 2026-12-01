@@ -89,6 +89,19 @@ final class Diff
         if ($want['base'] !== null && $want['base'] !== $have['base']) {
             $this->ops[] = ['op' => 'currency.base', 'code' => $want['base'], 'was' => $have['base']];
         }
+        // формат суммы с «#VALUE#» (валюта заведена до исправления или вручную из классификатора) — чиним
+        foreach (array_intersect($want['list'], $have['list']) as $code) {
+            $fix = $was = [];
+            foreach ($have['formats'][$code] ?? [] as $lid => $format) {
+                if (PortalModel::currencyFormat($format) !== $format) {
+                    $fix[$lid] = PortalModel::currencyFormat($format);
+                    $was[$lid] = $format;
+                }
+            }
+            if ($fix) {
+                $this->ops[] = ['op' => 'currency.format', 'code' => $code, 'formats' => $fix, 'was' => $was];
+            }
+        }
         if ($extra = array_values(array_diff($have['list'], $want['list']))) {
             $this->notes[] = 'валюты на портале не из спецификации (не удаляю): ' . implode(', ', $extra);
         }
@@ -300,6 +313,8 @@ final class Diff
         return match ($op['op']) {
             'currency.add' => "+ валюта {$op['code']}",
             'currency.base' => "~ базовая валюта: " . ($was ?: '—') . " → {$op['code']} (курсы других валют пересчитаются)",
+            'currency.format' => "~ валюта {$op['code']}: формат суммы " . implode(', ', array_map(
+                fn ($lid) => "{$lid} «{$was[$lid]}» → «{$op['formats'][$lid]}»", array_keys($op['formats']))),
             'group.create' => "+ группа {$op['code']} «{$op['name']}»",
             'group.update' => "~ группа {$op['code']}: «{$was['name']}» → «{$op['name']}»",
             'type.create' => "+ смарт-процесс {$op['code']} «{$op['title']}»" . self::features($op['features']),

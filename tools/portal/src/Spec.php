@@ -724,6 +724,7 @@ final class Spec
                 unset($state['currencies']);
             }
         }
+        unset($state['currencies']['formats']);   // форматы сумм — служебное: plan чинит «#VALUE#»
         // шаблоны и роботы выгружает Bizproc::pull (нужен разбор tools/bpt), служебные ID — не в документ
         unset($state['bizproc']);
         foreach ($state['groups'] as $code => $group) {

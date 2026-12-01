@@ -11,6 +11,12 @@ $state['currencies'] = [
     'list' => array_keys(\Bitrix\Currency\CurrencyManager::getCurrencyList()),
 ];
 sort($state['currencies']['list']);
+// форматы сумм по языкам — plan находит «#VALUE#» (PortalModel::currencyFormat)
+$state['currencies']['formats'] = [];
+$portalRs = \Bitrix\Currency\CurrencyLangTable::getList(['select' => ['CURRENCY', 'LID', 'FORMAT_STRING']]);
+while ($portalRow = $portalRs->fetch()) {
+    $state['currencies']['formats'][$portalRow['CURRENCY']][$portalRow['LID']] = (string) $portalRow['FORMAT_STRING'];
+}
 
 // 2. Группы
 foreach (portal_groups() as $code => $group) {

@@ -188,6 +188,27 @@ test('План: группа — переименование и замечан�
     assertTrue(str_contains(implode("\n", $diff['notes']), 'группа TEST_APPROVERS пуста'), 'пустая группа');
 });
 
+test('Валюта: формат классификатора «#VALUE#» → хранимый «#»', function () {
+    assertSame('# тенге', PortalModel::currencyFormat('#VALUE# тенге'));
+    assertSame('&#165;#', PortalModel::currencyFormat('&#165;#VALUE#'));
+    assertSame('# тенге', PortalModel::currencyFormat('# тенге'));   // уже верный — без изменений
+});
+
+test('План: формат валюты с «#VALUE#» на портале — расхождение, apply чинит; верный — тишина', function () {
+    $spec = sampleSpec();
+    $portal = portalFromSpec($spec);
+    $portal['currencies']['formats'] = ['KZT' => ['en' => '&#8376;#', 'ru' => '#VALUE# тенге'],
+        'USD' => ['en' => '$#', 'ru' => '$#'], 'BYN' => ['ru' => '#VALUE# руб.']];
+    $ops = Diff::compute($spec, $portal)['ops'];
+    assertSame(['currency.format::KZT'], opNames($ops));   // BYN не из спецификации — не трогаем
+    assertSame(['ru' => '# тенге'], $ops[0]['formats']);
+    assertTrue(str_contains(Diff::describe($ops[0]), 'ru «#VALUE# тенге» → «# тенге»'), Diff::describe($ops[0]));
+    $portal['currencies']['formats']['KZT']['ru'] = '# тенге';
+    assertSame([], Diff::compute($spec, $portal)['ops']);
+    // pull: форматы — служебное, в документ не попадают
+    assertSame(['base' => 'KZT', 'list' => ['KZT', 'USD']], Spec::fromLive($portal)['currencies']);
+});
+
 test('План: отпечаток стабилен и меняется вместе с планом', function () {
     $a = Diff::compute(sampleSpec(), emptyPortal())['ops'];
     $b = Diff::compute(sampleSpec(), emptyPortal())['ops'];

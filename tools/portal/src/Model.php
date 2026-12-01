@@ -69,4 +69,13 @@ final class PortalModel
     {
         return 'UF_CRM_' . $typeId . '_' . $code;
     }
+
+    /**
+     * Формат суммы валюты для хранения (CCurrencyLang): классификатор (CurrencyClassifier) отдаёт шаблон
+     * с «#VALUE#», а хранимый формат ждёт «#» — иначе в суммах «1 000VALUE1 000 тенге».
+     */
+    public static function currencyFormat(string $format): string
+    {
+        return str_replace('#VALUE#', '#', $format);
+    }
 }

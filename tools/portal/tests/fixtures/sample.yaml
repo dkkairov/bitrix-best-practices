@@ -34,6 +34,17 @@ smart_processes:
       - block: approval
         title: Согласование
         fields: [APPROVED]
+  TEST_ARTICLES:
+    title: Статьи
+    features: {stages: false, use_in_userfield: true}
+    fields:
+      CATEGORY: {label: Категория, type: string}
+      KIND:
+        label: Тип
+        type: enumeration
+        items: [{code: INCOME, value: Доход}, {code: EXPENSE, value: Расход}]
+      ACTIVE: {label: Активна, type: boolean, settings: {DEFAULT_VALUE: 1}}
+      OLD_NOTE: delete
 crm_roles:
   TEST_TREASURER:
     name: Казначей

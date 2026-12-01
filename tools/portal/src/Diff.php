@@ -58,7 +58,7 @@ final class Diff
             if ($type['stages'] !== null) {
                 $this->stages($code, $type['stages'], $live['stages'] ?? []);
             }
-            $this->fields($code, $type['fields'], $live['fields'], $desired, $actual);
+            $this->fields($code, $type['fields'], $live['fields'], $desired, $actual, $type['remove_fields'] ?? []);
             if ($type['card'] !== null && $type['card'] !== $live['card']) {
                 $cards[] = ['op' => 'card.set', 'process' => $code, 'blocks' => $type['card']];
             }
@@ -170,7 +170,7 @@ final class Diff
         }
     }
 
-    private function fields(string $type, array $want, array $have, array $desired, array $actual): void
+    private function fields(string $type, array $want, array $have, array $desired, array $actual, array $remove = []): void
     {
         foreach ($want as $code => $field) {
             foreach ($field['link'] ?? [] as $target) {
@@ -201,6 +201,17 @@ final class Diff
                     $changes[] = $key;
                 }
             }
+            if (isset($field['items'])) {
+                // значения портала не из спецификации не удаляются (на них могут ссылаться элементы)
+                $codes = array_column($field['items'], 'code');
+                $liveItems = array_values(array_filter($live['items'] ?? [], fn ($i) => in_array($i['code'], $codes, true)));
+                if ($liveItems !== $field['items']) {
+                    $changes[] = 'items';
+                }
+                if ($extraItems = array_values(array_diff(array_column($live['items'] ?? [], 'code'), $codes))) {
+                    $this->notes[] = "{$type}.{$code}: значения списка не из спецификации (не удаляю): " . implode(', ', $extraItems);
+                }
+            }
             foreach ($field['settings'] ?? [] as $key => $value) {
                 if (($live['settings'][$key] ?? null) != $value) {
                     $changes[] = "settings.{$key}";
@@ -211,7 +222,12 @@ final class Diff
                     + ['was' => ['label' => $live['label'], 'required' => $live['required']]];
             }
         }
-        if ($extra = array_keys(array_diff_key($have, $want))) {
+        foreach ($remove as $code) {
+            if (isset($have[$code])) {
+                $this->ops[] = ['op' => 'field.delete', 'process' => $type, 'code' => $code, 'label' => $have[$code]['label']];
+            }
+        }
+        if ($extra = array_values(array_diff(array_keys(array_diff_key($have, $want)), $remove))) {
             $this->notes[] = "{$type}: поля на портале не из спецификации (не удаляю): " . implode(', ', $extra);
         }
     }
@@ -292,6 +308,7 @@ final class Diff
             'stages.order' => "~ {$op['process']}: порядок стадий " . implode(' → ', $op['order']),
             'field.create' => "+ {$op['process']}: поле {$op['code']} «{$op['label']}» ({$op['field_type']})",
             'field.update' => "~ {$op['process']}: поле {$op['code']} «{$op['label']}»: " . implode(', ', $op['changes']),
+            'field.delete' => "- {$op['process']}: поле {$op['code']} «{$op['label']}» (apply откажет, если в нём есть данные)",
             'required.set' => "~ {$op['process']}: обязательные системные поля"
                 . ($op['add'] ? ' +' . implode(' +', $op['add']) : '') . ($op['remove'] ? ' -' . implode(' -', $op['remove']) : ''),
             'card.set' => "~ {$op['process']}: карточка — блоки " . implode(', ', array_map(

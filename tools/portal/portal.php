@@ -6,6 +6,7 @@
  *   php tools/portal/portal.php plan  <spec> --transport=docker   расхождения, ничего не меняет
  *   php tools/portal/portal.php apply <spec> --transport=docker --confirm=<отпечаток>
  *   php tools/portal/portal.php pull  [<spec>] --transport=docker [-o <файл>]
+ *   php tools/portal/portal.php items <spec> <csv> --process=<КОД> --key=<ПОЛЕ,…> --transport=docker [--update] [--confirm=…]
  *
  * Ключи: --transport=docker|ssh, --env=<.env>, --docker-dir, --root, --ssh-host, --ssh-user, --ssh-port,
  * --sudo-user, --json. Подробно — README.md. Коды выхода: 0 — успех, 1 — ошибки, 2 — неверный вызов.
@@ -13,7 +14,7 @@
 
 declare(strict_types=1);
 
-foreach (['PortalException', 'Model', 'Spec', 'Diff', 'Transport'] as $class) {
+foreach (['PortalException', 'Model', 'Spec', 'Diff', 'Items', 'Transport'] as $class) {
     require_once __DIR__ . "/src/{$class}.php";
 }
 
@@ -24,6 +25,7 @@ try {
         'plan' => cmd_plan($args, $opts),
         'apply' => cmd_apply($args, $opts),
         'pull' => cmd_pull($args, $opts),
+        'items' => cmd_items($args, $opts),
         default => usage(),
     });
 } catch (PortalException $e) {
@@ -34,6 +36,7 @@ try {
 function usage(): int
 {
     fwrite(STDERR, "Команды: check <spec> | plan <spec> | apply <spec> --confirm=<отпечаток> | pull [<spec>] [-o файл]\n"
+        . "         items <spec> <csv> --process=<КОД> --key=<ПОЛЕ,…> [--update] [--confirm=<отпечаток>]\n"
         . "Портал: --transport=docker (стенд C:/docker/b24-test) или --transport=ssh (доступ из .env). См. tools/portal/README.md\n");
     return 2;
 }
@@ -136,6 +139,68 @@ function cmd_pull(array $args, array $opts): int
     } else {
         echo $text;
     }
+    return 0;
+}
+
+/** Элементы справочника из CSV: план по ключу; с --confirm=<отпечаток> — запись и проверка повторным чтением. */
+function cmd_items(array $args, array $opts): int
+{
+    $file = spec_file($args);
+    $csv = $args[1] ?? throw new PortalException('нужен CSV: items <spec> <csv> --process=<КОД> --key=<ПОЛЕ,…>');
+    $process = (string) ($opts['process'] ?? throw new PortalException('нужен --process=<код смарт-процесса>'));
+    $key = array_values(array_filter(explode(',', (string) ($opts['key'] ?? ''))));
+    if (!$key) {
+        throw new PortalException('нужен --key=<поле,…>: по нему повторный импорт узнаёт уже созданные элементы');
+    }
+    $spec = Spec::normalize(Spec::load($file));
+    $type = $spec['smart_processes'][$process] ?? throw new PortalException("в спецификации нет смарт-процесса {$process}");
+    $want = Items::normalize(Items::readCsv($csv), $type, $key, $process);
+    $fields = array_keys($want[0] ?? ['TITLE' => '']);
+    $transport = transport($opts, $file);
+    echo 'Портал: ' . $transport->describe() . PHP_EOL;
+    $read = fn () => $transport->run('items', ['process' => $process, 'fields' => $fields, 'mode' => 'read'])['items'];
+    $plan = Items::plan($want, $read(), $key, isset($opts['update']));
+    $fingerprint = Diff::fingerprint($plan['ops']);
+    $creates = count(array_filter($plan['ops'], fn ($o) => $o['op'] === 'create'));
+    printf("%s: в файле %d, уже есть без отличий %d; создать %d, обновить %d (отпечаток %s)\n", $process, count($want),
+        $plan['same'], $creates, count($plan['ops']) - $creates, $fingerprint);
+    foreach (array_slice($plan['ops'], 0, 5) as $op) {
+        echo '  ' . ($op['op'] === 'create' ? '+ ' : "~ #{$op['id']} ") . json_encode($op['values'], JSON_UNESCAPED_UNICODE) . PHP_EOL;
+    }
+    if (count($plan['ops']) > 5) {
+        echo '  … ещё ' . (count($plan['ops']) - 5) . PHP_EOL;
+    }
+    foreach ($plan['notes'] as $note) {
+        echo "  ! {$note}" . PHP_EOL;
+    }
+    foreach ($plan['errors'] as $error) {
+        echo "  ✗ {$error}" . PHP_EOL;
+    }
+    if ($plan['errors']) {
+        return 1;
+    }
+    if (!$plan['ops']) {
+        echo 'Изменений нет.' . PHP_EOL;
+        return 0;
+    }
+    $confirm = $opts['confirm'] ?? null;
+    if ($confirm !== $fingerprint) {
+        echo PHP_EOL . (is_string($confirm) ? "Ничего не изменено: план другой (подтверждён {$confirm}). " : 'Ничего не изменено. ')
+            . "После «да» человека: items … --confirm={$fingerprint}" . PHP_EOL;
+        return is_string($confirm) ? 1 : 2;
+    }
+    $result = $transport->run('items', ['process' => $process, 'fields' => $fields, 'mode' => 'write', 'ops' => $plan['ops']]);
+    echo "Записано: {$result['done']}" . PHP_EOL;
+    if (isset($result['failed'])) {
+        echo "  ✗ строка плана {$result['failed']['index']}: {$result['failed']['message']}" . PHP_EOL;
+        return 1;
+    }
+    $after = Items::plan($want, $read(), $key, isset($opts['update']));
+    if ($after['ops'] || $after['errors']) {
+        echo 'Проверка: остались расхождения — создать/обновить ' . count($after['ops']) . PHP_EOL;
+        return 1;
+    }
+    echo 'Проверка: повторный импорт — «изменений нет».' . PHP_EOL;
     return 0;
 }
 

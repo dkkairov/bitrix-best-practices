@@ -41,7 +41,10 @@ final class PortalModel
 
     /** Типы пользовательских полей, которые CLI создаёт (USER_TYPE_ID). */
     public const FIELD_TYPES = ['string', 'integer', 'double', 'boolean', 'date', 'datetime', 'file',
-        'employee', 'url', 'money', 'crm'];
+        'employee', 'url', 'money', 'crm', 'enumeration'];
+
+    /** Значение поля в спецификации, которое значит «удалить поле с портала» (поле без данных). */
+    public const FIELD_DELETE = 'delete';
 
     /** Уровни доступа роли CRM по возрастанию; на портале — константы BX_CRM_PERM_*. */
     public const LEVELS = ['none', 'self', 'department', 'subdepartments', 'open', 'all'];

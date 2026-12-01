@@ -1,0 +1,67 @@
+<?php
+
+declare(strict_types=1);
+
+function articlesCsv(string $body): array
+{
+    $file = tempnam(sys_get_temp_dir(), 'items');
+    file_put_contents($file, "\xEF\xBB\xBFKIND,CATEGORY,TITLE,ACTIVE\n" . $body);
+    try {
+        return Items::readCsv($file);
+    } finally {
+        unlink($file);
+    }
+}
+
+test('Импорт: CSV с BOM, список по коду или подписи, да/нет — к канону', function () {
+    $rows = articlesCsv("EXPENSE,ОФИС,Аренда,Y\nДоход,ПРОДАЖИ,\"Выручка, услуги\",N\n");
+    $items = Items::normalize($rows, sampleSpec()['smart_processes']['TEST_ARTICLES'], ['KIND', 'CATEGORY', 'TITLE'], 'TEST_ARTICLES');
+    assertSame(['KIND' => 'EXPENSE', 'CATEGORY' => 'ОФИС', 'TITLE' => 'Аренда', 'ACTIVE' => true], $items[0]);
+    assertSame(['KIND' => 'INCOME', 'CATEGORY' => 'ПРОДАЖИ', 'TITLE' => 'Выручка, услуги', 'ACTIVE' => false], $items[1]);
+});
+
+test('Импорт: дубль ключа в файле, чужой столбец, значение не из списка — ошибки', function () {
+    $type = sampleSpec()['smart_processes']['TEST_ARTICLES'];
+    $key = ['KIND', 'CATEGORY', 'TITLE'];
+    assertThrows(fn () => Items::normalize(articlesCsv("EXPENSE,ОФИС,Аренда,Y\nEXPENSE,офис,аренда ,Y\n"), $type, $key, 'T'),
+        'ключ повторяет строку 2');
+    assertThrows(fn () => Items::normalize(articlesCsv("PROFIT,ОФИС,Аренда,Y\n"), $type, $key, 'T'), 'нет в списке');
+    assertThrows(fn () => Items::normalize([['TITLE' => 'x', 'NOPE' => '1']], $type, ['TITLE'], 'T'), 'столбец NOPE');
+});
+
+test('Импорт: повторный запуск ничего не создаёт; отличия — только с --update', function () {
+    $type = sampleSpec()['smart_processes']['TEST_ARTICLES'];
+    $key = ['KIND', 'CATEGORY', 'TITLE'];
+    $want = Items::normalize(articlesCsv("EXPENSE,ОФИС,Аренда,Y\nEXPENSE,ОФИС,Связь,Y\n"), $type, $key, 'T');
+    $first = Items::plan($want, [], $key, false);
+    assertSame(['create', 'create'], array_column($first['ops'], 'op'));
+    $live = [['id' => 7] + $want[0], ['id' => 8] + $want[1]];
+    assertSame([], Items::plan($want, $live, $key, false)['ops'], 'второй запуск — изменений нет');
+    $live[1]['ACTIVE'] = false;   // на портале статью выключили вручную
+    $plan = Items::plan($want, $live, $key, false);
+    assertSame([], $plan['ops'], 'правка на портале без --update не затирается');
+    assertTrue(str_contains(implode(' ', $plan['notes']), 'отличиями'), 'отличие — замечание');
+    $update = Items::plan($want, $live, $key, true)['ops'];
+    assertSame([['op' => 'update', 'id' => 8, 'values' => ['ACTIVE' => true]]], $update);
+    $live[] = ['id' => 9] + $want[0];
+    assertTrue((bool) Items::plan($want, $live, $key, false)['errors'], 'дубли на портале — ошибка');
+});
+
+test('Поле-список: значения по коду; удаление поля по пометке delete', function () {
+    $spec = sampleSpec();
+    $type = $spec['smart_processes']['TEST_ARTICLES'];
+    assertSame([['code' => 'INCOME', 'value' => 'Доход'], ['code' => 'EXPENSE', 'value' => 'Расход']], $type['fields']['KIND']['items']);
+    assertSame(['OLD_NOTE'], $type['remove_fields']);
+    $portal = portalFromSpec($spec);
+    assertSame([], Diff::compute($spec, $portal)['ops'], 'поля OLD_NOTE на портале нет — удалять нечего');
+    $portal['smart_processes']['TEST_ARTICLES']['fields']['OLD_NOTE'] = ['label' => 'Старое', 'type' => 'string',
+        'required' => false, 'multiple' => false, 'settings' => []];
+    $portal['smart_processes']['TEST_ARTICLES']['fields']['KIND']['items'][] = ['code' => 'OTHER', 'value' => 'Прочее'];
+    $portal['smart_processes']['TEST_ARTICLES']['fields']['KIND']['items'][0]['value'] = 'Поступление';
+    $diff = Diff::compute($spec, $portal);
+    assertSame(['field.update:TEST_ARTICLES:KIND', 'field.delete:TEST_ARTICLES:OLD_NOTE'], opNames($diff['ops']));
+    assertTrue(str_contains(implode(' ', $diff['notes']), 'OTHER'), 'чужое значение списка — замечание, не удаление');
+    $again = Spec::normalize(Spec::parse(Spec::dump(Spec::toDocument($spec)), 'yaml'));
+    assertSame($spec, $again, 'пометка delete переживает запись в файл');
+    assertThrows(fn () => specFromYaml("smart_processes:\n  X_T:\n    title: X\n    fields:\n      K: {label: K, type: enumeration}\n"), 'items');
+});

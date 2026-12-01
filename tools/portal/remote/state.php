@@ -88,6 +88,13 @@ foreach ($types as $code => $type) {
             sort($link);
             $field['link'] = $link;
         }
+        if ($uf['USER_TYPE_ID'] === 'enumeration') {
+            $field['items'] = [];
+            $enums = \CUserFieldEnum::GetList(['SORT' => 'ASC', 'ID' => 'ASC'], ['USER_FIELD_ID' => $uf['ID']]);
+            while ($enum = $enums->Fetch()) {
+                $field['items'][] = ['code' => (string) $enum['XML_ID'], 'value' => (string) $enum['VALUE']];
+            }
+        }
         ksort($settings);
         $field['settings'] = $settings;
         $fields[substr($name, strlen($ufPrefix))] = $field;

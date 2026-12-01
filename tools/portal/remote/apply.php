@@ -118,6 +118,24 @@ function portal_apply_op(array $op, int $adminId): true|string
         case 'field.update':
             return portal_field_save($op);
 
+        case 'field.delete':
+            $factory = portal_factory($op['process']);
+            $name = PortalModel::ufName((int) portal_type($op['process'])->getId(), $op['code']);
+            $uf = \CUserTypeEntity::GetList([], ['ENTITY_ID' => $factory->getUserFieldEntityId(), 'FIELD_NAME' => $name])->Fetch();
+            if (!$uf) {
+                return true;
+            }
+            // Поле с данными не удаляем: потеря данных необратима — пусть решает человек в интерфейсе
+            $filled = 0;
+            foreach ($factory->getItems(['select' => ['ID', $name]]) as $item) {
+                $value = $item->get($name);
+                $filled += ($value !== null && $value !== '' && $value !== [] && $value !== false) ? 1 : 0;
+            }
+            if ($filled > 0) {
+                return "{$op['process']}.{$op['code']}: в поле есть данные у элементов: {$filled} — не удаляю";
+            }
+            return (new \CUserTypeEntity())->Delete($uf['ID']) ? true : "{$op['process']}.{$op['code']}: " . portal_errors(null);
+
         case 'card.set':
             return portal_card_set($op, $adminId);
 
@@ -220,11 +238,32 @@ function portal_field_save(array $op): true|string
         'LIST_COLUMN_LABEL' => $labels, 'LIST_FILTER_LABEL' => $labels];
     $entity = new \CUserTypeEntity();
     if ($existing) {
-        return $entity->Update($existing['ID'], $fields) ? true : "{$op['process']}.{$op['code']}: " . portal_errors(null);
+        $id = $entity->Update($existing['ID'], $fields) ? (int) $existing['ID'] : 0;
+    } else {
+        $id = (int) $entity->Add($fields + ['ENTITY_ID' => $entityId, 'FIELD_NAME' => $name, 'USER_TYPE_ID' => $op['field_type'],
+            'XML_ID' => $op['code'], 'MULTIPLE' => $op['multiple'] ? 'Y' : 'N', 'SHOW_IN_LIST' => 'Y', 'EDIT_IN_LIST' => 'Y']);
     }
-    $id = $entity->Add($fields + ['ENTITY_ID' => $entityId, 'FIELD_NAME' => $name, 'USER_TYPE_ID' => $op['field_type'],
-        'XML_ID' => $op['code'], 'MULTIPLE' => $op['multiple'] ? 'Y' : 'N', 'SHOW_IN_LIST' => 'Y', 'EDIT_IN_LIST' => 'Y']);
-    return $id ? true : "{$op['process']}.{$op['code']}: " . portal_errors(null);
+    if (!$id) {
+        return "{$op['process']}.{$op['code']}: " . portal_errors(null);
+    }
+    return isset($op['items']) ? portal_enum_save($id, $op) : true;
+}
+
+/** Значения списка по коду (XML_ID): есть — обновить подпись и порядок, нет — добавить; чужие не трогаем. */
+function portal_enum_save(int $fieldId, array $op): true|string
+{
+    $byCode = [];
+    $rs = \CUserFieldEnum::GetList([], ['USER_FIELD_ID' => $fieldId]);
+    while ($enum = $rs->Fetch()) {
+        $byCode[(string) $enum['XML_ID']] = (int) $enum['ID'];
+    }
+    $values = [];
+    foreach (array_values($op['items']) as $n => $item) {
+        $key = $byCode[$item['code']] ?? 'n' . $n;
+        $values[$key] = ['VALUE' => $item['value'], 'XML_ID' => $item['code'], 'SORT' => ($n + 1) * 10, 'DEF' => 'N'];
+    }
+    return (new \CUserFieldEnum())->SetEnumValues($fieldId, $values)
+        ? true : "{$op['process']}.{$op['code']}: значения списка: " . portal_errors(null);
 }
 
 function portal_card_set(array $op, int $adminId): true|string

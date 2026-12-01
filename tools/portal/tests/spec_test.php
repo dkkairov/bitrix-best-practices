@@ -6,7 +6,7 @@ declare(strict_types=1);
 test('Спецификация: пример читается, разделы приведены к канону', function () {
     $spec = sampleSpec();
     assertSame(['base' => 'KZT', 'list' => ['KZT', 'USD']], $spec['currencies']);
-    assertSame(['TEST_PROJECTS', 'TEST_REQUESTS'], array_keys($spec['smart_processes']));
+    assertSame(['TEST_ARTICLES', 'TEST_PROJECTS', 'TEST_REQUESTS'], array_keys($spec['smart_processes']));
     $requests = $spec['smart_processes']['TEST_REQUESTS'];
     assertSame(['NEW', 'APPROVAL', 'PAID', 'SUCCESS', 'FAIL'], array_column($requests['stages'], 'code'), 'порядок стадий сохранён');
     assertSame('process', $requests['stages'][1]['semantics'], 'семантика по умолчанию');

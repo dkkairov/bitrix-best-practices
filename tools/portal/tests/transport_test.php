@@ -4,7 +4,7 @@
 declare(strict_types=1);
 
 test('Транспорт: вход, словарь, общая часть и скрипт — один PHP-поток', function () {
-    foreach (['state', 'apply'] as $script) {
+    foreach (['state', 'apply', 'items'] as $script) {
         $code = Transport::compose($script, ['ops' => [], 'root' => '/opt/www']);
         assertTrue(str_starts_with($code, '<?php'), 'начинается с <?php');
         assertSame(1, substr_count($code, '<?php'), 'открывающий тег один');
@@ -16,7 +16,7 @@ test('Транспорт: вход, словарь, общая часть и с�
 });
 
 test('Транспорт: собранные скрипты — синтаксически верный PHP этой версии', function () {
-    foreach (['state', 'apply'] as $script) {
+    foreach (['state', 'apply', 'items'] as $script) {
         $file = tempnam(sys_get_temp_dir(), 'portal') . '.php';
         file_put_contents($file, Transport::compose($script, ['root' => '/opt/www']));
         exec(escapeshellarg(PHP_BINARY) . ' -l ' . escapeshellarg($file) . ' 2>&1', $out, $code);

@@ -147,7 +147,8 @@ final class Spec
     {
         if (!is_array($raw)) {
             $this->error($path, 'ожидается объект {title, features, stages, fields, card}');
-            return ['title' => '', 'features' => [], 'stages' => null, 'fields' => [], 'card' => null, 'required_system' => null];
+            return ['title' => '', 'features' => [], 'stages' => null, 'fields' => [], 'card' => null, 'required_system' => null,
+                'remove_fields' => []];
         }
         $this->unknownKeys($raw, ['title', 'features', 'stages', 'fields', 'card', 'required_system'], $path);
         $features = [];
@@ -176,14 +177,20 @@ final class Spec
             ksort($features);
         }
         $fields = [];
+        $remove = [];
         foreach ($this->codeMap($raw['fields'] ?? [], "{$path}.fields", PortalModel::FIELD_CODE_PATTERN) as $code => $field) {
+            if ($field === PortalModel::FIELD_DELETE) {
+                $remove[] = $code;   // «КОД: delete» — удалить поле с портала, если оно пустое
+                continue;
+            }
             $fields[$code] = $this->field($field, "{$path}.fields.{$code}");
         }
         $card = array_key_exists('card', $raw) ? $this->card($raw['card'], "{$path}.card") : null;
         $required = array_key_exists('required_system', $raw)
             ? $this->requiredSystem($raw['required_system'], "{$path}.required_system") : null;
         return ['title' => $this->text($raw['title'] ?? null, "{$path}.title"), 'features' => $features,
-            'stages' => $stages, 'fields' => $fields, 'card' => $card, 'required_system' => $required];
+            'stages' => $stages, 'fields' => $fields, 'card' => $card, 'required_system' => $required,
+            'remove_fields' => $remove];
     }
 
     /** Системные поля, обязательные на всех стадиях (имя поля карточки: OPPORTUNITY_WITH_CURRENCY, не OPPORTUNITY). */
@@ -289,10 +296,10 @@ final class Spec
     private function field(mixed $raw, string $path): array
     {
         if (!is_array($raw)) {
-            $this->error($path, 'ожидается объект {label, type, required, multiple, link, settings}');
+            $this->error($path, 'ожидается объект {label, type, required, multiple, link, items, settings} или delete');
             return ['label' => '', 'type' => 'string', 'required' => false, 'multiple' => false];
         }
-        $this->unknownKeys($raw, ['label', 'type', 'required', 'multiple', 'link', 'settings'], $path);
+        $this->unknownKeys($raw, ['label', 'type', 'required', 'multiple', 'link', 'items', 'settings'], $path);
         $type = $raw['type'] ?? null;
         if (!in_array($type, PortalModel::FIELD_TYPES, true)) {
             $this->error("{$path}.type", 'допустимые типы: ' . implode(', ', PortalModel::FIELD_TYPES));
@@ -318,6 +325,11 @@ final class Spec
         } elseif (array_key_exists('link', $raw)) {
             $this->error("{$path}.link", 'link — только у поля типа crm');
         }
+        if ($type === 'enumeration') {
+            $out['items'] = $this->enumItems($raw['items'] ?? null, "{$path}.items");
+        } elseif (array_key_exists('items', $raw)) {
+            $this->error("{$path}.items", 'items — только у поля типа enumeration');
+        }
         if (array_key_exists('settings', $raw)) {
             if (!is_array($raw['settings']) || ($raw['settings'] && array_is_list($raw['settings']))) {
                 $this->error("{$path}.settings", 'ожидается объект: ключи SETTINGS поля');
@@ -326,6 +338,34 @@ final class Spec
                 ksort($settings);
                 $out['settings'] = $settings;
             }
+        }
+        return $out;
+    }
+
+    /** Значения списка по порядку: код (XML_ID) — опора для импорта и сравнения, value — подпись. */
+    private function enumItems(mixed $raw, string $path): array
+    {
+        if (!is_array($raw) || !$raw || !array_is_list($raw)) {
+            $this->error($path, 'для списка — непустой items: [{code: EXPENSE, value: Расход}, …]');
+            return [];
+        }
+        $out = [];
+        foreach ($raw as $i => $item) {
+            if (!is_array($item)) {
+                $this->error("{$path}[{$i}]", 'ожидается {code, value}');
+                continue;
+            }
+            $this->unknownKeys($item, ['code', 'value'], "{$path}[{$i}]");
+            $code = $item['code'] ?? null;
+            if (!is_string($code) || !preg_match(PortalModel::CODE_PATTERN, $code)) {
+                $this->error("{$path}[{$i}].code", 'код — латиница в верхнем регистре, цифры и _');
+                continue;
+            }
+            if (in_array($code, array_column($out, 'code'), true)) {
+                $this->error("{$path}[{$i}].code", "код {$code} повторяется");
+                continue;
+            }
+            $out[] = ['code' => $code, 'value' => $this->text($item['value'] ?? null, "{$path}[{$i}].value")];
         }
         return $out;
     }
@@ -561,7 +601,11 @@ final class Spec
             if (!$type['features']) {
                 unset($doc['smart_processes'][$code]['features']);
             }
-            if (!$type['fields']) {
+            foreach ($type['remove_fields'] ?? [] as $field) {
+                $doc['smart_processes'][$code]['fields'][$field] = PortalModel::FIELD_DELETE;
+            }
+            unset($doc['smart_processes'][$code]['remove_fields']);
+            if (empty($doc['smart_processes'][$code]['fields'])) {
                 unset($doc['smart_processes'][$code]['fields']);
             }
         }

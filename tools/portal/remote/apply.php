@@ -40,6 +40,8 @@ function portal_apply_op(array $op, int $adminId): true|string
                 $row = $info[strtoupper($lid)] ?? $info['DEFAULT'];
                 $lang[$lid] = array_intersect_key($row, array_flip(['FULL_NAME', 'FORMAT_STRING', 'DEC_POINT',
                     'THOUSANDS_VARIANT', 'DECIMALS'])) + ['HIDE_ZERO' => 'Y'];
+                // Классификатор отдаёт шаблон «#VALUE#», а хранимый формат ждёт «#»: иначе в суммах «1 000VALUE1 000»
+                $lang[$lid]['FORMAT_STRING'] = str_replace('#VALUE#', '#', $lang[$lid]['FORMAT_STRING']);
             }
             // Курс 1:1 — курсы CLI не ведёт (решение 0004: суммы без пересчёта)
             $ok = \CCurrency::Add(['CURRENCY' => $op['code'], 'NUMCODE' => $info['NUM_CODE'] ?? '', 'AMOUNT' => 1,

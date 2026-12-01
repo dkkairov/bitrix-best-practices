@@ -1,0 +1,218 @@
+<?php
+/**
+ * Портал как код: спецификация компании (коды, без ID) ↔ живой портал Битрикс24 (коробка).
+ *
+ *   php tools/portal/portal.php check <spec>                      проверить спецификацию, без портала
+ *   php tools/portal/portal.php plan  <spec> --transport=docker   расхождения, ничего не меняет
+ *   php tools/portal/portal.php apply <spec> --transport=docker --confirm=<отпечаток>
+ *   php tools/portal/portal.php pull  [<spec>] --transport=docker [-o <файл>]
+ *
+ * Ключи: --transport=docker|ssh, --env=<.env>, --docker-dir, --root, --ssh-host, --ssh-user, --ssh-port,
+ * --sudo-user, --json. Подробно — README.md. Коды выхода: 0 — успех, 1 — ошибки, 2 — неверный вызов.
+ */
+
+declare(strict_types=1);
+
+foreach (['PortalException', 'Model', 'Spec', 'Diff', 'Transport'] as $class) {
+    require_once __DIR__ . "/src/{$class}.php";
+}
+
+[$command, $args, $opts] = portal_cli_args(array_slice($argv, 1));
+try {
+    exit(match ($command) {
+        'check' => cmd_check($args, $opts),
+        'plan' => cmd_plan($args, $opts),
+        'apply' => cmd_apply($args, $opts),
+        'pull' => cmd_pull($args, $opts),
+        default => usage(),
+    });
+} catch (PortalException $e) {
+    fwrite(STDERR, 'Ошибка: ' . $e->getMessage() . PHP_EOL);
+    exit(1);
+}
+
+function usage(): int
+{
+    fwrite(STDERR, "Команды: check <spec> | plan <spec> | apply <spec> --confirm=<отпечаток> | pull [<spec>] [-o файл]\n"
+        . "Портал: --transport=docker (стенд C:/docker/b24-test) или --transport=ssh (доступ из .env). См. tools/portal/README.md\n");
+    return 2;
+}
+
+function cmd_check(array $args, array $opts): int
+{
+    $spec = Spec::normalize(Spec::load(spec_file($args)));
+    printf("Спецификация в порядке: смарт-процессов %d, групп %d, ролей %d, модулей %d%s\n",
+        count($spec['smart_processes']), count($spec['groups']), count($spec['crm_roles']), count($spec['modules']),
+        isset($spec['currencies']) ? ', валют ' . count($spec['currencies']['list']) : '');
+    return 0;
+}
+
+function cmd_plan(array $args, array $opts): int
+{
+    $file = spec_file($args);
+    $spec = Spec::normalize(Spec::load($file));
+    $transport = transport($opts, $file);
+    $plan = plan($transport, $spec);
+    if (isset($opts['json'])) {
+        echo json_encode($plan, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . PHP_EOL;
+        return $plan['errors'] ? 1 : 0;
+    }
+    echo 'Портал: ' . $transport->describe() . PHP_EOL;
+    print_plan($plan);
+    if (!$plan['errors'] && $plan['ops']) {
+        echo PHP_EOL . "Применить этот план: apply … --confirm={$plan['fingerprint']}" . PHP_EOL;
+    }
+    return $plan['errors'] ? 1 : 0;
+}
+
+function cmd_apply(array $args, array $opts): int
+{
+    $file = spec_file($args);
+    $spec = Spec::normalize(Spec::load($file));
+    $transport = transport($opts, $file);
+    echo 'Портал: ' . $transport->describe() . PHP_EOL;
+    $plan = plan($transport, $spec);
+    if ($plan['errors']) {
+        print_plan($plan);
+        echo PHP_EOL . 'apply не выполняется: в плане ошибки.' . PHP_EOL;
+        return 1;
+    }
+    if (!$plan['ops']) {
+        print_plan($plan);
+        return 0;
+    }
+    $confirm = $opts['confirm'] ?? null;
+    if (!is_string($confirm) || $confirm === '') {
+        print_plan($plan);
+        echo PHP_EOL . "Ничего не изменено. Покажите план человеку; после его «да»: apply … --confirm={$plan['fingerprint']}" . PHP_EOL;
+        return 2;
+    }
+    if ($confirm !== $plan['fingerprint']) {
+        print_plan($plan);
+        echo PHP_EOL . "Ничего не изменено: план изменился (подтверждён {$confirm}, сейчас {$plan['fingerprint']})."
+            . ' Покажите человеку новый план.' . PHP_EOL;
+        return 1;
+    }
+    $result = $transport->run('apply', ['ops' => $plan['ops']]);
+    echo PHP_EOL . 'Выполнено:' . PHP_EOL;
+    foreach ($result['done'] as $i) {
+        echo '  ✓ ' . Diff::describe($plan['ops'][$i]) . PHP_EOL;
+    }
+    $failed = $result['failed'] ?? null;
+    if ($failed) {
+        echo '  ✗ ' . Diff::describe($plan['ops'][$failed['index']]) . PHP_EOL . '    ' . $failed['message'] . PHP_EOL;
+    }
+    $after = plan($transport, $spec);
+    echo PHP_EOL;
+    if (!$after['ops'] && !$after['errors']) {
+        echo 'Проверка: портал совпадает со спецификацией, повторный apply — «изменений нет».' . PHP_EOL;
+        return $failed ? 1 : 0;
+    }
+    echo 'Проверка: остались расхождения —' . PHP_EOL;
+    print_plan($after);
+    return 1;
+}
+
+function cmd_pull(array $args, array $opts): int
+{
+    $file = $args[0] ?? null;
+    $only = $file !== null ? Spec::normalize(Spec::load($file)) : null;
+    $transport = transport($opts, $file);
+    $state = live_state($transport, $only === null ? null : array_keys($only['modules']));
+    $text = "# Снимок портала: {$transport->describe()}, " . date('Y-m-d H:i') . PHP_EOL
+        . '# Сверьте перед тем, как класть в спецификацию: здесь всё, что есть на портале.' . PHP_EOL
+        . Spec::dump(Spec::fromLive($state, $only));
+    foreach ($state['unmanaged'] ?? [] as $note) {
+        fwrite(STDERR, "! {$note}" . PHP_EOL);
+    }
+    $out = $opts['o'] ?? null;
+    if (is_string($out)) {
+        file_put_contents($out, $text);
+        fwrite(STDERR, "Записано: {$out}" . PHP_EOL);
+    } else {
+        echo $text;
+    }
+    return 0;
+}
+
+// --- общее ---------------------------------------------------------------------------------------
+
+/** @return array{fingerprint: string, ops: array, errors: string[], notes: string[]} */
+function plan(Transport $transport, array $spec): array
+{
+    $diff = Diff::compute($spec, live_state($transport, array_keys($spec['modules'])));
+    return ['fingerprint' => Diff::fingerprint($diff['ops'])] + $diff;
+}
+
+/** Состояние портала в каноническом виде (права — тем же правилом, что спецификация). */
+function live_state(Transport $transport, ?array $modules): array
+{
+    $state = $transport->run('state', ['modules' => $modules]);
+    foreach ($state['crm_roles'] as $code => $role) {
+        $state['crm_roles'][$code]['permissions'] = Spec::canonicalPermissions($role['permissions']);
+    }
+    return $state;
+}
+
+function print_plan(array $plan): void
+{
+    if ($plan['ops']) {
+        printf("План: изменений %d (отпечаток %s)\n", count($plan['ops']), $plan['fingerprint']);
+        foreach ($plan['ops'] as $op) {
+            echo '  ' . Diff::describe($op) . PHP_EOL;
+        }
+    } else {
+        echo 'Изменений нет: портал совпадает со спецификацией.' . PHP_EOL;
+    }
+    if ($plan['notes']) {
+        echo 'Замечания:' . PHP_EOL;
+        foreach ($plan['notes'] as $note) {
+            echo "  ! {$note}" . PHP_EOL;
+        }
+    }
+    if ($plan['errors']) {
+        echo 'Ошибки (apply невозможен):' . PHP_EOL;
+        foreach ($plan['errors'] as $error) {
+            echo "  ✗ {$error}" . PHP_EOL;
+        }
+    }
+}
+
+function transport(array $opts, ?string $specFile): Transport
+{
+    $env = $opts['env'] ?? null;
+    if (!is_string($env) && $specFile !== null) {
+        foreach ([dirname($specFile) . '/.env', dirname($specFile, 2) . '/.env'] as $candidate) {
+            if (is_file($candidate)) {
+                $env = $candidate;
+                break;
+            }
+        }
+    }
+    if (is_string($opts['env'] ?? null) && !is_file($opts['env'])) {
+        throw new PortalException("нет файла {$opts['env']}");
+    }
+    return Transport::fromOptions($opts, Transport::readEnv(is_string($env) ? $env : null));
+}
+
+function spec_file(array $args): string
+{
+    return $args[0] ?? throw new PortalException('укажите файл спецификации');
+}
+
+/** @return array{0: string, 1: string[], 2: array<string, string|true>} */
+function portal_cli_args(array $argv): array
+{
+    $command = (string) array_shift($argv);
+    $args = $opts = [];
+    for ($i = 0; $i < count($argv); $i++) {
+        if ($argv[$i] === '-o') {
+            $opts['o'] = $argv[++$i] ?? '';
+        } elseif (preg_match('/^--([a-z-]+)(?:=(.*))?$/', $argv[$i], $m)) {
+            $opts[$m[1]] = $m[2] ?? true;
+        } else {
+            $args[] = $argv[$i];
+        }
+    }
+    return [$command, $args, $opts];
+}

@@ -1,0 +1,138 @@
+<?php
+/** Спецификация: чтение, проверка, канонический вид, запись обратно. */
+
+declare(strict_types=1);
+
+test('Спецификация: пример читается, разделы приведены к канону', function () {
+    $spec = sampleSpec();
+    assertSame(['base' => 'KZT', 'list' => ['KZT', 'USD']], $spec['currencies']);
+    assertSame(['TEST_PROJECTS', 'TEST_REQUESTS'], array_keys($spec['smart_processes']));
+    $requests = $spec['smart_processes']['TEST_REQUESTS'];
+    assertSame(['NEW', 'APPROVAL', 'PAID', 'SUCCESS', 'FAIL'], array_column($requests['stages'], 'code'), 'порядок стадий сохранён');
+    assertSame('process', $requests['stages'][1]['semantics'], 'семантика по умолчанию');
+    assertSame('#00AA00', $requests['stages'][2]['color']);
+    assertSame(['label' => 'Проект', 'type' => 'crm', 'required' => true, 'multiple' => false, 'link' => ['TEST_PROJECTS']],
+        $requests['fields']['PROJECT']);
+    assertSame(null, $spec['smart_processes']['TEST_PROJECTS']['stages'], 'стадии не заданы — не управляем');
+    assertSame(['enabled' => 'Y', 'pairs' => '[{"parent":"TEST_PROJECTS","child":"TEST_REQUESTS"}]'], $spec['modules']['d16.registry']);
+});
+
+test('Спецификация: права — короткая и полная формы, умолчание «none» убирается', function () {
+    $perms = sampleSpec()['crm_roles']['TEST_TREASURER']['permissions']['TEST_REQUESTS'];
+    assertSame(['default' => 'all', 'stages' => []], $perms['READ']);
+    assertSame(['default' => null, 'stages' => ['PAID' => 'all']], $perms['WRITE']);
+    assertTrue(!isset($perms['DELETE']), 'DELETE: none — то же, что нет права');
+    assertSame(['default' => 'blocked', 'stages' => ['APPROVAL' => ['PAID']]], $perms['TRANSITION']);
+});
+
+test('Спецификация: канон прав — переопределение, равное умолчанию, и inherit лишние', function () {
+    $canon = Spec::canonicalPermissions(['X' => [
+        'READ' => ['default' => 'all', 'stages' => ['A' => 'all', 'B' => 'none']],
+        'WRITE' => ['default' => 'none', 'stages' => ['A' => 'none']],
+        'TRANSITION' => ['default' => 'any', 'stages' => ['A' => 'inherit', 'B' => 'any', 'C' => ['D']]],
+    ]]);
+    assertSame(['default' => 'all', 'stages' => ['B' => 'none']], $canon['X']['READ']);
+    assertTrue(!isset($canon['X']['WRITE']), 'всё «none» — права нет');
+    assertSame(['default' => 'any', 'stages' => ['C' => ['D']]], $canon['X']['TRANSITION']);
+});
+
+test('Спецификация: ошибки собираются все сразу, с путём', function () {
+    $yaml = <<<'YAML'
+    smart_processes:
+      T1:
+        title: Т
+        stages:
+          - {code: NEW, name: Новые}
+          - {code: SUCCESS, name: Успех, semantics: success}
+          - {code: MID, name: Позже успеха}
+          - {code: FAIL, name: Провал, semantics: fail}
+        fields:
+          F1: {label: Ф, type: string, link: [T1]}
+          F2: {label: Ф, type: enum}
+    groups:
+      G1: {}
+    extra: 1
+    YAML;
+    try {
+        specFromYaml($yaml);
+        throw new RuntimeException('ошибки не найдены');
+    } catch (PortalException $e) {
+        $text = implode("\n", $e->details);
+        foreach (['extra: неизвестный раздел', 'MID не на месте', 'F1.link: link — только у поля типа crm',
+            'F2.type: допустимые типы', 'groups.G1.name: ожидается непустая строка'] as $needle) {
+            assertTrue(str_contains($text, $needle), "нет ошибки «{$needle}» в:\n{$text}");
+        }
+    }
+});
+
+test('Спецификация: системные стадии обязательны, NEW — первая, успешная одна', function () {
+    $base = "smart_processes:\n  T1:\n    title: Т\n    stages:\n";
+    assertThrows(fn () => specFromYaml($base . "      - {code: NEW, name: Н}\n      - {code: SUCCESS, name: У, semantics: success}\n"),
+        'нет системной стадии FAIL', 'без FAIL');
+    assertThrows(fn () => specFromYaml($base . "      - {code: A, name: А}\n      - {code: NEW, name: Н}\n"
+        . "      - {code: SUCCESS, name: У, semantics: success}\n      - {code: FAIL, name: П, semantics: fail}\n"),
+        'первая стадия — NEW', 'NEW не первая');
+    assertThrows(fn () => specFromYaml($base . "      - {code: NEW, name: Н}\n      - {code: WIN, name: В, semantics: success}\n"
+        . "      - {code: SUCCESS, name: У, semantics: success}\n      - {code: FAIL, name: П, semantics: fail}\n"),
+        'успешная стадия одна', 'две успешные');
+});
+
+test('Спецификация: код, который YAML читает как булево, — ошибка с подсказкой про кавычки', function () {
+    assertThrows(fn () => specFromYaml("groups:\n  ON: {name: Группа}\n"), 'в кавычки', 'ключ ON');
+    $spec = specFromYaml("groups:\n  \"ON\": {name: Группа}\n");
+    assertSame(['ON'], array_keys($spec['groups']), 'в кавычках — работает');
+});
+
+test('Спецификация: права ссылаются только на стадии смарт-процесса из спецификации', function () {
+    $yaml = file_get_contents(__DIR__ . '/fixtures/sample.yaml');
+    $broken = str_replace('stages: {PAID: all}', 'stages: {UNKNOWN: all}', $yaml);
+    assertThrows(fn () => specFromYaml($broken), 'такой стадии нет в спецификации', 'стадия в правах');
+    $broken = str_replace('APPROVAL: [PAID]', 'APPROVAL: [NOWHERE]', $yaml);
+    assertThrows(fn () => specFromYaml($broken), 'переход разрешён в стадию, которой нет', 'цель перехода');
+});
+
+test('Спецификация: участники роли — только группы по коду; модули — только d16.*', function () {
+    assertThrows(fn () => specFromYaml("crm_roles:\n  R1: {name: Р, members: [user:1]}\n"), 'group:D16_TREASURER', 'пользователь по ID');
+    assertThrows(fn () => specFromYaml("modules:\n  main: {x: 1}\n"), 'только модули d16.*', 'чужой модуль');
+});
+
+test('Спецификация: воронки не поддерживаются, стадии при features.stages=false — ошибка', function () {
+    assertThrows(fn () => specFromYaml("smart_processes:\n  T1: {title: Т, features: {categories: true}}\n"), 'воронки', 'categories');
+    assertThrows(fn () => specFromYaml("smart_processes:\n  T1:\n    title: Т\n    features: {stages: false}\n"
+        . "    stages: [{code: NEW, name: Н}, {code: SUCCESS, name: У, semantics: success}, {code: FAIL, name: П, semantics: fail}]\n"),
+        'features.stages = false', 'stages=false');
+});
+
+test('Спецификация: опции модулей — строками, как их хранит Option', function () {
+    assertSame('Y', Spec::optionValue(true));
+    assertSame('N', Spec::optionValue(false));
+    assertSame('3', Spec::optionValue(3));
+    assertSame('["A","B"]', Spec::optionValue(['A', 'B']));
+});
+
+test('Спецификация: запись обратно (pull) и повторное чтение дают тот же канон', function () {
+    $spec = sampleSpec();
+    $text = Spec::dump(Spec::toDocument($spec));
+    $again = Spec::normalize(Spec::parse($text, 'yaml'));
+    // опции модулей после записи — строки; канон тот же
+    assertSame($spec, $again);
+});
+
+test('pull: снимок портала читается как спецификация и не даёт изменений', function () {
+    $spec = sampleSpec();
+    $portal = portalFromSpec($spec);
+    $portal['groups']['OTHER'] = ['name' => 'Чужая', 'description' => '', 'members' => 4];
+    $pulled = Spec::normalize(Spec::parse(Spec::dump(Spec::fromLive($portal)), 'yaml'));
+    assertTrue(isset($pulled['groups']['OTHER']), 'без спецификации — всё с кодами');
+    assertTrue(!isset($pulled['groups']['TEST_APPROVERS']['members']), 'состав группы не попадает в спецификацию');
+    assertSame('#ACE9FB', $pulled['smart_processes']['TEST_REQUESTS']['stages'][1]['color'], 'цвет стадии — из портала');
+    assertSame([], Diff::compute($pulled, $portal)['ops'], 'снимок совпадает с порталом');
+    $only = Spec::normalize(Spec::parse(Spec::dump(Spec::fromLive($portal, $spec)), 'yaml'));
+    assertTrue(!isset($only['groups']['OTHER']), 'со спецификацией — только её коды');
+});
+
+test('Спецификация: JSON читается так же, как YAML', function () {
+    $spec = sampleSpec();
+    $json = json_encode(Spec::toDocument($spec), JSON_UNESCAPED_UNICODE);
+    assertSame($spec, Spec::normalize(Spec::parse((string) $json, 'json')));
+});

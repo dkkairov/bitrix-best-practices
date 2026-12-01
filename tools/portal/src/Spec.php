@@ -1,0 +1,652 @@
+<?php
+/**
+ * Спецификация портала: чтение (YAML или JSON), проверка и приведение к каноническому виду.
+ *
+ * Канонический вид — общий для спецификации и для живого состояния портала (remote/state.php
+ * отдаёт то же самое), поэтому сравнение — это сравнение двух массивов одной формы. Формат —
+ * в README.md. Ни одного ID портала: всё по символьным кодам.
+ */
+
+declare(strict_types=1);
+
+final class Spec
+{
+    private const TOP_KEYS = ['version', 'currencies', 'groups', 'smart_processes', 'crm_roles', 'modules'];
+
+    /** @var string[] */
+    private array $errors = [];
+
+    public static function load(string $file): array
+    {
+        if (!is_file($file)) {
+            throw new PortalException("нет файла спецификации: {$file}");
+        }
+        $text = (string) file_get_contents($file);
+        $ext = strtolower(pathinfo($file, PATHINFO_EXTENSION));
+        return self::parse($text, $ext === 'json' || str_starts_with(ltrim($text), '{') ? 'json' : 'yaml');
+    }
+
+    public static function parse(string $text, string $format): array
+    {
+        if ($format === 'json') {
+            try {
+                $data = json_decode($text, true, 512, JSON_THROW_ON_ERROR);
+            } catch (JsonException $e) {
+                throw new PortalException('не удалось разобрать JSON: ' . $e->getMessage());
+            }
+        } else {
+            if (!function_exists('yaml_parse')) {
+                throw new PortalException('нет расширения PHP yaml — сохраните спецификацию в JSON или включите расширение');
+            }
+            $error = null;
+            set_error_handler(function (int $no, string $message) use (&$error): bool {
+                $error = $message;
+                return true;
+            });
+            try {
+                $data = yaml_parse($text);
+            } finally {
+                restore_error_handler();
+            }
+            if ($data === false || $error !== null) {
+                throw new PortalException('не удалось разобрать YAML' . ($error !== null ? ": {$error}" : ''));
+            }
+        }
+        if ($data === null) {
+            $data = [];
+        }
+        if (!is_array($data) || ($data !== [] && array_is_list($data))) {
+            throw new PortalException('спецификация — это объект с ключами ' . implode(', ', self::TOP_KEYS));
+        }
+        return $data;
+    }
+
+    /** Проверка и канонический вид; при ошибках — исключение со списком всех ошибок. */
+    public static function normalize(array $raw): array
+    {
+        $self = new self();
+        $result = $self->normalizeAll($raw);
+        if ($self->errors) {
+            throw new PortalException('спецификация с ошибками:', $self->errors);
+        }
+        return $result;
+    }
+
+    private function normalizeAll(array $raw): array
+    {
+        foreach (array_keys($raw) as $key) {
+            if (!in_array($key, self::TOP_KEYS, true)) {
+                $this->error((string) $key, 'неизвестный раздел; допустимы: ' . implode(', ', self::TOP_KEYS));
+            }
+        }
+        if (isset($raw['version']) && $raw['version'] !== 1) {
+            $this->error('version', 'поддерживается только 1');
+        }
+        $out = [];
+        if (array_key_exists('currencies', $raw)) {
+            $out['currencies'] = $this->currencies($raw['currencies']);
+        }
+        $out['groups'] = [];
+        foreach ($this->codeMap($raw['groups'] ?? [], 'groups') as $code => $group) {
+            $out['groups'][$code] = $this->group($group, "groups.{$code}");
+        }
+        $out['smart_processes'] = [];
+        foreach ($this->codeMap($raw['smart_processes'] ?? [], 'smart_processes') as $code => $type) {
+            $out['smart_processes'][$code] = $this->type($type, "smart_processes.{$code}");
+        }
+        $out['crm_roles'] = [];
+        foreach ($this->codeMap($raw['crm_roles'] ?? [], 'crm_roles') as $code => $role) {
+            $out['crm_roles'][$code] = $this->role($role, "crm_roles.{$code}", $out['smart_processes']);
+        }
+        $out['modules'] = $this->modules($raw['modules'] ?? []);
+        return $out;
+    }
+
+    // --- разделы -------------------------------------------------------------------------------
+
+    private function currencies(mixed $raw): array
+    {
+        if (!is_array($raw)) {
+            $this->error('currencies', 'ожидается объект {base, list}');
+            return ['base' => null, 'list' => []];
+        }
+        $this->unknownKeys($raw, ['base', 'list'], 'currencies');
+        $list = [];
+        foreach ((array) ($raw['list'] ?? []) as $i => $code) {
+            if (!is_string($code) || !preg_match('/^[A-Z]{3}$/', $code)) {
+                $this->error("currencies.list[{$i}]", 'код валюты — три заглавные латинские буквы (ISO 4217)');
+                continue;
+            }
+            if (in_array($code, $list, true)) {
+                $this->error("currencies.list[{$i}]", "валюта {$code} повторяется");
+                continue;
+            }
+            $list[] = $code;
+        }
+        $base = $raw['base'] ?? null;
+        if ($base !== null && (!is_string($base) || !in_array($base, $list, true))) {
+            $this->error('currencies.base', 'базовая валюта должна быть в списке list');
+            $base = null;
+        }
+        sort($list);
+        return ['base' => $base, 'list' => $list];
+    }
+
+    private function group(mixed $raw, string $path): array
+    {
+        if (!is_array($raw)) {
+            $this->error($path, 'ожидается объект {name, description}');
+            return ['name' => '', 'description' => ''];
+        }
+        $this->unknownKeys($raw, ['name', 'description'], $path);
+        return ['name' => $this->text($raw['name'] ?? null, "{$path}.name"),
+            'description' => is_string($raw['description'] ?? null) ? trim($raw['description']) : ''];
+    }
+
+    private function type(mixed $raw, string $path): array
+    {
+        if (!is_array($raw)) {
+            $this->error($path, 'ожидается объект {title, features, stages, fields, card}');
+            return ['title' => '', 'features' => [], 'stages' => null, 'fields' => [], 'card' => null];
+        }
+        $this->unknownKeys($raw, ['title', 'features', 'stages', 'fields', 'card'], $path);
+        $features = [];
+        foreach ((array) ($raw['features'] ?? []) as $key => $value) {
+            if (!isset(PortalModel::FEATURES[$key])) {
+                $this->error("{$path}.features.{$key}", 'неизвестная возможность; допустимы: '
+                    . implode(', ', array_keys(PortalModel::FEATURES)));
+            } elseif (!is_bool($value)) {
+                $this->error("{$path}.features.{$key}", 'ожидается true или false');
+            } else {
+                $features[$key] = $value;
+            }
+        }
+        ksort($features);
+        if (($features['categories'] ?? false) === true) {
+            $this->error("{$path}.features.categories", 'воронки пока не поддерживаются — только воронка по умолчанию');
+        }
+        $stages = null;
+        if (array_key_exists('stages', $raw)) {
+            if (($features['stages'] ?? true) === false) {
+                $this->error("{$path}.stages", 'стадии заданы, а features.stages = false');
+            }
+            $stages = $this->stages($raw['stages'], "{$path}.stages");
+        }
+        $fields = [];
+        foreach ($this->codeMap($raw['fields'] ?? [], "{$path}.fields", PortalModel::FIELD_CODE_PATTERN) as $code => $field) {
+            $fields[$code] = $this->field($field, "{$path}.fields.{$code}");
+        }
+        $card = array_key_exists('card', $raw) ? $this->card($raw['card'], "{$path}.card") : null;
+        return ['title' => $this->text($raw['title'] ?? null, "{$path}.title"), 'features' => $features,
+            'stages' => $stages, 'fields' => $fields, 'card' => $card];
+    }
+
+    private function stages(mixed $raw, string $path): array
+    {
+        if (!is_array($raw) || !array_is_list($raw) || !$raw) {
+            $this->error($path, 'ожидается непустой список стадий [{code, name, semantics}]');
+            return [];
+        }
+        $out = [];
+        $seen = [];
+        foreach ($raw as $i => $stage) {
+            $p = "{$path}[{$i}]";
+            if (!is_array($stage)) {
+                $this->error($p, 'ожидается объект {code, name, semantics, color}');
+                continue;
+            }
+            $this->unknownKeys($stage, ['code', 'name', 'semantics', 'color'], $p);
+            $code = $stage['code'] ?? null;
+            if (!is_string($code) || !preg_match(PortalModel::CODE_PATTERN, $code)) {
+                $this->error("{$p}.code", 'код стадии — латиница в верхнем регистре, цифры и _ (в кавычках, если это ON, NO, Y…)');
+                continue;
+            }
+            if (isset($seen[$code])) {
+                $this->error("{$p}.code", "стадия {$code} повторяется");
+                continue;
+            }
+            $seen[$code] = true;
+            $semantics = $stage['semantics'] ?? 'process';
+            if (!in_array($semantics, PortalModel::SEMANTICS, true)) {
+                $this->error("{$p}.semantics", 'допустимо: ' . implode(', ', PortalModel::SEMANTICS));
+                $semantics = 'process';
+            }
+            $item = ['code' => $code, 'name' => $this->text($stage['name'] ?? null, "{$p}.name"), 'semantics' => $semantics];
+            if (isset($stage['color'])) {
+                if (!is_string($stage['color']) || !preg_match('/^#[0-9A-Fa-f]{6}$/', $stage['color'])) {
+                    $this->error("{$p}.color", 'цвет — в виде #RRGGBB');
+                } else {
+                    $item['color'] = strtoupper($stage['color']);
+                }
+            }
+            $out[] = $item;
+        }
+        $this->checkStageOrder($out, $path);
+        return $out;
+    }
+
+    /** Порядок, который требует CRM: рабочие стадии → одна успешная → провальные. */
+    private function checkStageOrder(array $stages, string $path): void
+    {
+        if (!$stages) {
+            return;
+        }
+        $fixed = ['NEW' => 'process', 'SUCCESS' => 'success', 'FAIL' => 'fail'];
+        $codes = array_column($stages, 'semantics', 'code');
+        foreach ($fixed as $code => $semantics) {
+            if (!isset($codes[$code])) {
+                $this->error($path, "нет системной стадии {$code} — она есть всегда, её можно только переименовать");
+            } elseif ($codes[$code] !== $semantics) {
+                $this->error($path, "у системной стадии {$code} семантика всегда {$semantics}");
+            }
+        }
+        if ($stages[0]['code'] !== 'NEW') {
+            $this->error($path, 'первая стадия — NEW: с неё начинается каждый элемент');
+        }
+        $success = array_keys(array_filter($codes, fn ($s) => $s === 'success'));
+        if (count($success) > 1) {
+            $this->error($path, 'успешная стадия одна — SUCCESS; лишние: ' . implode(', ', array_diff($success, ['SUCCESS'])));
+        }
+        $rank = ['process' => 0, 'success' => 1, 'fail' => 2];
+        $prev = 0;
+        foreach ($stages as $stage) {
+            if ($rank[$stage['semantics']] < $prev) {
+                $this->error($path, "порядок: рабочие стадии, затем SUCCESS, затем провальные — {$stage['code']} не на месте");
+                break;
+            }
+            $prev = $rank[$stage['semantics']];
+        }
+    }
+
+    private function field(mixed $raw, string $path): array
+    {
+        if (!is_array($raw)) {
+            $this->error($path, 'ожидается объект {label, type, required, multiple, link, settings}');
+            return ['label' => '', 'type' => 'string', 'required' => false, 'multiple' => false];
+        }
+        $this->unknownKeys($raw, ['label', 'type', 'required', 'multiple', 'link', 'settings'], $path);
+        $type = $raw['type'] ?? null;
+        if (!in_array($type, PortalModel::FIELD_TYPES, true)) {
+            $this->error("{$path}.type", 'допустимые типы: ' . implode(', ', PortalModel::FIELD_TYPES));
+            $type = 'string';
+        }
+        $out = ['label' => $this->text($raw['label'] ?? null, "{$path}.label"), 'type' => $type,
+            'required' => $this->flag($raw['required'] ?? false, "{$path}.required"),
+            'multiple' => $this->flag($raw['multiple'] ?? false, "{$path}.multiple")];
+        if ($type === 'crm') {
+            $link = $raw['link'] ?? null;
+            if (!is_array($link) || !$link || !array_is_list($link)) {
+                $this->error("{$path}.link", 'для поля crm — список: коды смарт-процессов или CONTACT, COMPANY, DEAL, LEAD');
+                $link = [];
+            }
+            foreach ($link as $i => $target) {
+                if (!is_string($target) || !preg_match(PortalModel::CODE_PATTERN, $target)) {
+                    $this->error("{$path}.link[{$i}]", 'ожидается код');
+                }
+            }
+            $link = array_values(array_unique(array_filter($link, 'is_string')));
+            sort($link);
+            $out['link'] = $link;
+        } elseif (array_key_exists('link', $raw)) {
+            $this->error("{$path}.link", 'link — только у поля типа crm');
+        }
+        if (array_key_exists('settings', $raw)) {
+            if (!is_array($raw['settings']) || ($raw['settings'] && array_is_list($raw['settings']))) {
+                $this->error("{$path}.settings", 'ожидается объект: ключи SETTINGS поля');
+            } else {
+                $settings = $raw['settings'];
+                ksort($settings);
+                $out['settings'] = $settings;
+            }
+        }
+        return $out;
+    }
+
+    private function card(mixed $raw, string $path): array
+    {
+        if (!is_array($raw) || !array_is_list($raw) || !$raw) {
+            $this->error($path, 'ожидается непустой список блоков [{block, title, fields}]');
+            return [];
+        }
+        $out = [];
+        $seenBlocks = $seenFields = [];
+        foreach ($raw as $i => $block) {
+            $p = "{$path}[{$i}]";
+            if (!is_array($block)) {
+                $this->error($p, 'ожидается объект {block, title, fields}');
+                continue;
+            }
+            $this->unknownKeys($block, ['block', 'title', 'fields'], $p);
+            $name = $block['block'] ?? null;
+            if (!is_string($name) || !preg_match('/^[a-z][a-z0-9_]*$/', $name)) {
+                $this->error("{$p}.block", 'имя блока — латиница в нижнем регистре: main, initiator…');
+                continue;
+            }
+            if (isset($seenBlocks[$name])) {
+                $this->error("{$p}.block", "блок {$name} повторяется");
+            }
+            $seenBlocks[$name] = true;
+            $fields = [];
+            foreach ((array) ($block['fields'] ?? []) as $j => $field) {
+                if (!is_string($field) || !preg_match('/^[A-Z0-9][A-Z0-9_]*$/', $field)) {
+                    $this->error("{$p}.fields[{$j}]", 'код поля: свой (из fields) или штатный — TITLE, ASSIGNED_BY_ID…');
+                    continue;
+                }
+                if (isset($seenFields[$field])) {
+                    $this->error("{$p}.fields[{$j}]", "поле {$field} уже есть в блоке {$seenFields[$field]}");
+                    continue;
+                }
+                $seenFields[$field] = $name;
+                $fields[] = $field;
+            }
+            $out[] = ['block' => $name, 'title' => $this->text($block['title'] ?? null, "{$p}.title"), 'fields' => $fields];
+        }
+        return $out;
+    }
+
+    private function role(mixed $raw, string $path, array $types): array
+    {
+        if (!is_array($raw)) {
+            $this->error($path, 'ожидается объект {name, members, permissions}');
+            return ['name' => '', 'members' => [], 'permissions' => []];
+        }
+        $this->unknownKeys($raw, ['name', 'members', 'permissions'], $path);
+        $members = [];
+        foreach ((array) ($raw['members'] ?? []) as $i => $member) {
+            if (!is_string($member) || !preg_match('/^group:[A-Z][A-Z0-9_]*$/', $member)) {
+                $this->error("{$path}.members[{$i}]", 'участник — группа по символьному коду: group:D16_TREASURER');
+                continue;
+            }
+            $members[] = $member;
+        }
+        $members = array_values(array_unique($members));
+        sort($members);
+        $permissions = [];
+        foreach ($this->codeMap($raw['permissions'] ?? [], "{$path}.permissions") as $entity => $perms) {
+            $stages = isset($types[$entity]) ? array_column((array) $types[$entity]['stages'], 'code') : null;
+            if (!is_array($perms) || array_is_list($perms)) {
+                $this->error("{$path}.permissions.{$entity}", 'ожидается объект {READ: all, WRITE: {default, stages}…}');
+                continue;
+            }
+            foreach ($perms as $perm => $value) {
+                $p = "{$path}.permissions.{$entity}.{$perm}";
+                if ($perm !== PortalModel::TRANSITION && !in_array($perm, PortalModel::ATTR_PERMS, true)) {
+                    $this->error($p, 'право: ' . implode(', ', PortalModel::ATTR_PERMS) . ', ' . PortalModel::TRANSITION);
+                    continue;
+                }
+                $permissions[$entity][$perm] = $this->permission($perm, $value, $p, $stages);
+            }
+        }
+        return ['name' => $this->text($raw['name'] ?? null, "{$path}.name"), 'members' => $members,
+            'permissions' => self::canonicalPermissions($permissions)];
+    }
+
+    /** Значение права: «all» или {default: all, stages: {PAID: none}}; у TRANSITION — any/blocked/inherit или список стадий. */
+    private function permission(string $perm, mixed $value, string $path, ?array $stages): array
+    {
+        $isMap = is_array($value) && !array_is_list($value);
+        if ($isMap) {
+            $this->unknownKeys($value, ['default', 'stages'], $path);
+        }
+        $default = $isMap ? ($value['default'] ?? null) : $value;
+        $out = ['default' => $default === null ? null : $this->permValue($perm, $default, "{$path}.default", $stages),
+            'stages' => []];
+        foreach (($isMap ? (array) ($value['stages'] ?? []) : []) as $stage => $stageValue) {
+            if (!is_string($stage) || !preg_match(PortalModel::CODE_PATTERN, $stage)) {
+                $this->error("{$path}.stages", "код стадии «{$stage}» — в кавычки, если YAML прочитал его как true/false");
+                continue;
+            }
+            if ($stages !== null && !in_array($stage, $stages, true)) {
+                $this->error("{$path}.stages.{$stage}", 'такой стадии нет в спецификации смарт-процесса');
+                continue;
+            }
+            $out['stages'][$stage] = $this->permValue($perm, $stageValue, "{$path}.stages.{$stage}", $stages);
+        }
+        return $out;
+    }
+
+    private function permValue(string $perm, mixed $value, string $path, ?array $stages): string|array
+    {
+        if ($perm !== PortalModel::TRANSITION) {
+            if (!in_array($value, PortalModel::LEVELS, true)) {
+                $this->error($path, 'уровень: ' . implode(', ', PortalModel::LEVELS));
+                return 'none';
+            }
+            return $value;
+        }
+        if (is_string($value) && isset(PortalModel::TRANSITION_WORDS[$value])) {
+            return $value;
+        }
+        if (is_array($value) && array_is_list($value) && $value) {
+            foreach ($value as $target) {
+                if (!is_string($target) || ($stages !== null && !in_array($target, $stages, true))) {
+                    $this->error($path, 'переход разрешён в стадию, которой нет в спецификации: ' . json_encode($target, JSON_UNESCAPED_UNICODE));
+                }
+            }
+            $list = array_values(array_unique(array_filter($value, 'is_string')));
+            sort($list);
+            return $list;
+        }
+        $this->error($path, 'переход: any, blocked, inherit или список стадий [PAID]');
+        return 'blocked';
+    }
+
+    /**
+     * Канонический вид прав — один для спецификации и для портала: уровень «none» по умолчанию
+     * равен отсутствию строки; переопределение на стадии, равное умолчанию, и «inherit» — лишние.
+     */
+    public static function canonicalPermissions(array $permissions): array
+    {
+        $out = [];
+        foreach ($permissions as $entity => $perms) {
+            foreach ($perms as $perm => $value) {
+                $default = $value['default'] ?? null;
+                if ($perm !== PortalModel::TRANSITION && $default === 'none') {
+                    $default = null;
+                }
+                $effective = $default ?? ($perm === PortalModel::TRANSITION ? null : 'none');
+                $stages = [];
+                foreach ($value['stages'] ?? [] as $stage => $stageValue) {
+                    if ($stageValue !== $effective && $stageValue !== 'inherit') {
+                        $stages[$stage] = $stageValue;
+                    }
+                }
+                ksort($stages);
+                if ($default === null && !$stages) {
+                    continue;
+                }
+                $out[$entity][$perm] = ['default' => $default, 'stages' => $stages];
+            }
+            if (isset($out[$entity])) {
+                ksort($out[$entity]);
+            }
+        }
+        ksort($out);
+        return $out;
+    }
+
+    private function modules(mixed $raw): array
+    {
+        if (!is_array($raw) || ($raw && array_is_list($raw))) {
+            $this->error('modules', 'ожидается объект {d16.модуль: {опция: значение}}');
+            return [];
+        }
+        $out = [];
+        foreach ($raw as $module => $options) {
+            if (!is_string($module) || !preg_match('/^d16\.[a-z0-9_.]+$/', $module)) {
+                $this->error("modules.{$module}", 'CLI настраивает только модули d16.*');
+                continue;
+            }
+            if (!is_array($options) || ($options && array_is_list($options))) {
+                $this->error("modules.{$module}", 'ожидается объект {опция: значение}');
+                continue;
+            }
+            $out[$module] = [];
+            foreach ($options as $name => $value) {
+                if (!is_string($name) || $name === '') {
+                    $this->error("modules.{$module}", 'имя опции — строка');
+                    continue;
+                }
+                $out[$module][$name] = self::optionValue($value);
+            }
+            ksort($out[$module]);
+        }
+        ksort($out);
+        return $out;
+    }
+
+    /** Опции модуля хранятся строками: true → Y, список и объект → JSON. */
+    public static function optionValue(mixed $value): string
+    {
+        return match (true) {
+            is_bool($value) => $value ? 'Y' : 'N',
+            is_array($value) => json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+            $value === null => '',
+            default => (string) $value,
+        };
+    }
+
+    // --- обратно: канонический вид → текст спецификации (для pull) -------------------------------
+
+    /** Канонический вид → структура для записи в файл (короткие формы прав, без пустых разделов). */
+    public static function toDocument(array $canonical): array
+    {
+        $doc = ['version' => 1];
+        if (isset($canonical['currencies'])) {
+            $doc['currencies'] = $canonical['currencies'];
+        }
+        foreach (['groups', 'smart_processes'] as $section) {
+            if (!empty($canonical[$section])) {
+                $doc[$section] = $canonical[$section];
+            }
+        }
+        foreach ($doc['smart_processes'] ?? [] as $code => $type) {
+            foreach (['stages', 'card'] as $key) {
+                if ($type[$key] === null) {
+                    unset($doc['smart_processes'][$code][$key]);
+                }
+            }
+            if (!$type['features']) {
+                unset($doc['smart_processes'][$code]['features']);
+            }
+            if (!$type['fields']) {
+                unset($doc['smart_processes'][$code]['fields']);
+            }
+        }
+        foreach ($canonical['crm_roles'] ?? [] as $code => $role) {
+            $permissions = [];
+            foreach ($role['permissions'] as $entity => $perms) {
+                foreach ($perms as $perm => $value) {
+                    $permissions[$entity][$perm] = $value['stages']
+                        ? array_filter(['default' => $value['default'] ?? ($perm === PortalModel::TRANSITION ? null : 'none'),
+                            'stages' => $value['stages']], fn ($v) => $v !== null)
+                        : $value['default'];
+                }
+            }
+            $doc['crm_roles'][$code] = ['name' => $role['name'], 'members' => $role['members'], 'permissions' => $permissions];
+        }
+        if (!empty($canonical['modules'])) {
+            $doc['modules'] = $canonical['modules'];
+        }
+        return $doc;
+    }
+
+    /**
+     * pull: живое состояние → документ спецификации. Служебное (элементы в стадиях, состав групп,
+     * SETTINGS полей) отбрасывается; $only — спецификация, если снимок нужен только по её кодам.
+     */
+    public static function fromLive(array $state, ?array $only = null): array
+    {
+        if ($only !== null) {
+            foreach (['groups', 'smart_processes', 'crm_roles', 'modules'] as $section) {
+                $state[$section] = array_intersect_key($state[$section], $only[$section]);
+            }
+            if (!isset($only['currencies'])) {
+                unset($state['currencies']);
+            }
+        }
+        foreach ($state['groups'] as $code => $group) {
+            unset($state['groups'][$code]['members']);
+        }
+        foreach ($state['smart_processes'] as $code => $type) {
+            foreach ($type['stages'] ?? [] as $i => $stage) {
+                unset($state['smart_processes'][$code]['stages'][$i]['items']);
+            }
+            if (($type['features']['stages'] ?? true) === false || !$type['stages']) {
+                $state['smart_processes'][$code]['stages'] = null;
+            }
+            foreach (array_keys($type['fields']) as $field) {
+                unset($state['smart_processes'][$code]['fields'][$field]['settings']);
+            }
+        }
+        foreach ($state['modules'] as $module => $info) {
+            $state['modules'][$module] = $info['options'];
+        }
+        return self::toDocument($state);
+    }
+
+    public static function dump(array $document): string
+    {
+        if (!function_exists('yaml_emit')) {
+            return json_encode($document, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . PHP_EOL;
+        }
+        return (string) yaml_emit($document, YAML_UTF8_ENCODING);
+    }
+
+    // --- помощники -----------------------------------------------------------------------------
+
+    /** Объект «код → описание»; ключ, который YAML прочитал как булево или число, — ошибка. */
+    private function codeMap(mixed $raw, string $path, string $pattern = PortalModel::CODE_PATTERN): array
+    {
+        if ($raw === null || $raw === []) {
+            return [];
+        }
+        if (!is_array($raw) || array_is_list($raw)) {
+            $this->error($path, 'ожидается объект «код: описание»');
+            return [];
+        }
+        $out = [];
+        foreach ($raw as $code => $value) {
+            if (!is_string($code) || !preg_match($pattern, $code)) {
+                $this->error("{$path}.{$code}", 'код — латиница в верхнем регистре, цифры и _;'
+                    . ' YAML читает ON, OFF, YES, NO, Y, N как булевы — такие коды берите в кавычки');
+                continue;
+            }
+            $out[$code] = $value;
+        }
+        ksort($out);
+        return $out;
+    }
+
+    private function text(mixed $value, string $path): string
+    {
+        if (!is_string($value) || trim($value) === '') {
+            $this->error($path, 'ожидается непустая строка');
+            return '';
+        }
+        return trim($value);
+    }
+
+    private function flag(mixed $value, string $path): bool
+    {
+        if (!is_bool($value)) {
+            $this->error($path, 'ожидается true или false');
+            return false;
+        }
+        return $value;
+    }
+
+    private function unknownKeys(array $raw, array $allowed, string $path): void
+    {
+        foreach (array_keys($raw) as $key) {
+            if (!in_array($key, $allowed, true)) {
+                $this->error("{$path}.{$key}", 'неизвестный ключ; допустимы: ' . implode(', ', $allowed));
+            }
+        }
+    }
+
+    private function error(string $path, string $message): void
+    {
+        $this->errors[] = "{$path}: {$message}";
+    }
+}

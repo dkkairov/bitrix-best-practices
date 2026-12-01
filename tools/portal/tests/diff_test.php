@@ -1,0 +1,199 @@
+<?php
+/** Сравнение спецификации с порталом: какие операции, ошибки и замечания получаются. */
+
+declare(strict_types=1);
+
+test('План: на пустом портале — «создать всё», в порядке зависимостей', function () {
+    $diff = Diff::compute(sampleSpec(), emptyPortal());
+    assertSame([], $diff['errors']);
+    $names = opNames($diff['ops']);
+    $expected = [
+        'currency.add::KZT', 'currency.base::KZT',
+        'group.create::TEST_APPROVERS',
+        'type.create::TEST_PROJECTS',
+        'type.create::TEST_REQUESTS',
+        'field.create:TEST_PROJECTS:MANAGER',
+        'stage.update:TEST_REQUESTS:NEW', 'stage.create:TEST_REQUESTS:APPROVAL', 'stage.create:TEST_REQUESTS:PAID',
+        'stage.update:TEST_REQUESTS:SUCCESS', 'stage.update:TEST_REQUESTS:FAIL',
+        'stage.delete:TEST_REQUESTS:PREPARATION', 'stage.delete:TEST_REQUESTS:CLIENT',
+        'stages.order:TEST_REQUESTS:',
+        'field.create:TEST_REQUESTS:APPROVED', 'field.create:TEST_REQUESTS:INVOICE', 'field.create:TEST_REQUESTS:PROJECT',
+        'card.set:TEST_REQUESTS:',
+        'role.set::TEST_TREASURER',
+        'option.set:d16.registry:enabled', 'option.set:d16.registry:pairs',
+    ];
+    assertSame($expected, $names);
+    assertTrue(in_array('группа TEST_APPROVERS будет пустой: состав заводит человек', $diff['notes'], true), 'замечание о пустой группе');
+    assertTrue(str_contains(implode("\n", $diff['notes']), 'валюты на портале не из спецификации (не удаляю): EUR, RUB'), 'лишние валюты');
+});
+
+test('План: тип создаётся раньше поля, которое на него ссылается, даже если он позже по алфавиту', function () {
+    $spec = specFromYaml("smart_processes:\n  A_PAYMENTS:\n    title: Платежи\n    features: {stages: false}\n"
+        . "    fields:\n      PROJECT: {label: Проект, type: crm, link: [Z_PROJECTS]}\n"
+        . "  Z_PROJECTS: {title: Проекты, features: {stages: false}}\n");
+    $names = opNames(Diff::compute($spec, emptyPortal([]))['ops']);
+    assertSame(['type.create::A_PAYMENTS', 'type.create::Z_PROJECTS', 'field.create:A_PAYMENTS:PROJECT'], $names);
+});
+
+test('План: портал совпадает со спецификацией — изменений нет (второй apply)', function () {
+    $spec = sampleSpec();
+    $diff = Diff::compute($spec, portalFromSpec($spec));
+    assertSame([], $diff['ops']);
+    assertSame([], $diff['errors']);
+});
+
+test('План: стадии — переименование, лишняя пустая удаляется, лишняя с элементами — ошибка', function () {
+    $spec = sampleSpec();
+    $portal = portalFromSpec($spec);
+    $stages = &$portal['smart_processes']['TEST_REQUESTS']['stages'];
+    $stages[1]['name'] = 'Старое имя';
+    array_splice($stages, 2, 0, [['code' => 'EMPTY', 'name' => 'Пустая', 'semantics' => 'process', 'color' => '#ACE9FB', 'items' => 0],
+        ['code' => 'BUSY', 'name' => 'Занятая', 'semantics' => 'process', 'color' => '#ACE9FB', 'items' => 3]]);
+    unset($stages);
+    $diff = Diff::compute($spec, $portal);
+    assertSame(['stage.update:TEST_REQUESTS:APPROVAL', 'stage.delete:TEST_REQUESTS:EMPTY'], opNames($diff['ops']));
+    assertSame('Старое имя', $diff['ops'][0]['was']['name']);
+    assertTrue(str_contains($diff['errors'][0] ?? '', 'стадия BUSY «Занятая» не из спецификации, в ней элементов: 3'), 'ошибка про BUSY');
+});
+
+test('План: другой порядок стадий — одна операция порядка', function () {
+    $spec = sampleSpec();
+    $portal = portalFromSpec($spec);
+    $stages = &$portal['smart_processes']['TEST_REQUESTS']['stages'];
+    [$stages[1], $stages[2]] = [$stages[2], $stages[1]];
+    unset($stages);
+    $diff = Diff::compute($spec, $portal);
+    assertSame(['stages.order:TEST_REQUESTS:'], opNames($diff['ops']));
+    assertSame(['NEW', 'APPROVAL', 'PAID', 'SUCCESS', 'FAIL'], $diff['ops'][0]['order']);
+});
+
+test('План: цвет стадии сравнивается, только если задан в спецификации', function () {
+    $spec = sampleSpec();
+    $portal = portalFromSpec($spec);
+    $portal['smart_processes']['TEST_REQUESTS']['stages'][2]['color'] = '#FF0000';   // PAID, цвет задан
+    $portal['smart_processes']['TEST_REQUESTS']['stages'][1]['color'] = '#FF0000';   // APPROVAL, цвет не задан
+    assertSame(['stage.update:TEST_REQUESTS:PAID'], opNames(Diff::compute($spec, $portal)['ops']));
+});
+
+test('План: поле — подпись и обязательность меняются, тип и множественность — ошибка', function () {
+    $spec = sampleSpec();
+    $portal = portalFromSpec($spec);
+    $fields = &$portal['smart_processes']['TEST_REQUESTS']['fields'];
+    $fields['INVOICE']['label'] = 'Счёт';
+    $fields['INVOICE']['required'] = false;
+    $fields['APPROVED']['type'] = 'string';
+    $fields['PROJECT']['multiple'] = true;
+    $fields['LEGACY'] = ['label' => 'Старое', 'type' => 'string', 'required' => false, 'multiple' => false, 'settings' => []];
+    unset($fields);
+    $diff = Diff::compute($spec, $portal);
+    assertSame(['field.update:TEST_REQUESTS:INVOICE'], opNames($diff['ops']));
+    assertSame(['label', 'required'], $diff['ops'][0]['changes']);
+    assertSame('file', $diff['ops'][0]['field_type'], 'тип поля в операции не затирается кодом процесса');
+    $errors = implode("\n", $diff['errors']);
+    assertTrue(str_contains($errors, 'APPROVED: тип поля на портале string, в спецификации boolean'), 'ошибка типа');
+    assertTrue(str_contains($errors, 'PROJECT: множественность поля не меняется'), 'ошибка множественности');
+    assertTrue(str_contains(implode("\n", $diff['notes']), 'TEST_REQUESTS: поля на портале не из спецификации (не удаляю): LEGACY'), 'лишнее поле');
+});
+
+test('План: settings поля сравниваются по ключам из спецификации', function () {
+    $yaml = str_replace('APPROVED: {label: Согласовано, type: boolean}',
+        "APPROVED: {label: Согласовано, type: boolean, settings: {DISPLAY: CHECKBOX}}", file_get_contents(__DIR__ . '/fixtures/sample.yaml'));
+    $spec = specFromYaml($yaml);
+    $portal = portalFromSpec($spec);
+    $portal['smart_processes']['TEST_REQUESTS']['fields']['APPROVED']['settings'] = ['DISPLAY' => 'CHECKBOX', 'DEFAULT_VALUE' => 0];
+    assertSame([], Diff::compute($spec, $portal)['ops'], 'лишние ключи портала не в счёт');
+    $portal['smart_processes']['TEST_REQUESTS']['fields']['APPROVED']['settings']['DISPLAY'] = 'DROPDOWN';
+    assertSame(['settings.DISPLAY'], Diff::compute($spec, $portal)['ops'][0]['changes']);
+});
+
+test('План: привязка к неизвестному смарт-процессу — ошибка', function () {
+    $yaml = str_replace('link: [TEST_PROJECTS]', 'link: [NOWHERE, CONTACT]', file_get_contents(__DIR__ . '/fixtures/sample.yaml'));
+    $diff = Diff::compute(specFromYaml($yaml), emptyPortal());
+    assertSame(1, count($diff['errors']));
+    assertTrue(str_contains($diff['errors'][0], 'привязка к NOWHERE'), 'NOWHERE');
+});
+
+test('План: карточка по спецификации целиком; не задана — не трогаем', function () {
+    $spec = sampleSpec();
+    $portal = portalFromSpec($spec);
+    $portal['smart_processes']['TEST_REQUESTS']['card'][0]['fields'] = ['TITLE', 'PROJECT'];
+    $portal['smart_processes']['TEST_PROJECTS']['card'] = [['block' => 'main', 'title' => 'Ручная', 'fields' => ['TITLE']]];
+    assertSame(['card.set:TEST_REQUESTS:'], opNames(Diff::compute($spec, $portal)['ops']));
+});
+
+test('План: возможности типа — сравниваются только названные в спецификации', function () {
+    $spec = sampleSpec();
+    $portal = portalFromSpec($spec);
+    $portal['smart_processes']['TEST_REQUESTS']['features']['observers'] = true;
+    assertSame([], Diff::compute($spec, $portal)['ops']);
+    $portal['smart_processes']['TEST_REQUESTS']['features']['bizproc'] = false;
+    $portal['smart_processes']['TEST_REQUESTS']['title'] = 'Старое';
+    $op = Diff::compute($spec, $portal)['ops'][0];
+    assertSame(['type.update', ['bizproc' => true]], [$op['op'], $op['features']]);
+});
+
+test('План: роль — права, участники и название сравниваются целиком', function () {
+    $spec = sampleSpec();
+    $portal = portalFromSpec($spec);
+    $portal['crm_roles']['TEST_TREASURER']['permissions']['TEST_REQUESTS']['READ']['default'] = 'self';
+    $portal['crm_roles']['TEST_TREASURER']['members'] = [];
+    $op = Diff::compute($spec, $portal)['ops'][0];
+    assertSame(['role.set', false, ['members', 'permissions']], [$op['op'], $op['create'], $op['changes']]);
+});
+
+test('План: роль ссылается на группу и сущность, которых нет, — ошибки', function () {
+    $yaml = file_get_contents(__DIR__ . '/fixtures/sample.yaml');
+    $yaml = str_replace('members: [group:TEST_APPROVERS]', 'members: [group:NO_SUCH_GROUP]', $yaml);
+    $yaml = str_replace("      TEST_REQUESTS:\n        READ: all", "      DEAL_C3:\n        READ: all\n      TEST_REQUESTS:\n        READ: all", $yaml);
+    $errors = implode("\n", Diff::compute(specFromYaml($yaml), emptyPortal())['errors']);
+    assertTrue(str_contains($errors, 'группы NO_SUCH_GROUP нет'), "группа:\n{$errors}");
+    assertTrue(str_contains($errors, 'права на DEAL_C3 — нет такого смарт-процесса'), "сущность:\n{$errors}");
+});
+
+test('План: модуль не установлен — ошибка; опция отличается — одна операция', function () {
+    $spec = sampleSpec();
+    $diff = Diff::compute($spec, emptyPortal([]));
+    assertTrue(str_contains(implode("\n", $diff['errors']), 'модуль d16.registry не установлен'), 'не установлен');
+    $portal = portalFromSpec($spec);
+    $portal['modules']['d16.registry']['options']['enabled'] = 'N';
+    $ops = Diff::compute($spec, $portal)['ops'];
+    assertSame(['option.set:d16.registry:enabled'], opNames($ops));
+    assertSame('N', $ops[0]['was']);
+});
+
+test('План: группа — переименование и замечание о пустом составе', function () {
+    $spec = sampleSpec();
+    $portal = portalFromSpec($spec);
+    $portal['groups']['TEST_APPROVERS']['name'] = 'Старое';
+    $portal['groups']['TEST_APPROVERS']['members'] = 0;
+    $diff = Diff::compute($spec, $portal);
+    assertSame(['group.update::TEST_APPROVERS'], opNames($diff['ops']));
+    assertTrue(str_contains(implode("\n", $diff['notes']), 'группа TEST_APPROVERS пуста'), 'пустая группа');
+});
+
+test('План: отпечаток стабилен и меняется вместе с планом', function () {
+    $a = Diff::compute(sampleSpec(), emptyPortal())['ops'];
+    $b = Diff::compute(sampleSpec(), emptyPortal())['ops'];
+    assertSame(Diff::fingerprint($a), Diff::fingerprint($b));
+    $portal = emptyPortal();
+    $portal['currencies']['list'][] = 'KZT';
+    assertTrue(Diff::fingerprint(Diff::compute(sampleSpec(), $portal)['ops']) !== Diff::fingerprint($a), 'другой план — другой отпечаток');
+    assertSame(12, strlen(Diff::fingerprint($a)));
+});
+
+test('План: у каждой операции — строка для человека', function () {
+    $spec = sampleSpec();
+    $portal = portalFromSpec($spec);
+    $portal['groups']['TEST_APPROVERS']['name'] = 'Старое';
+    $portal['smart_processes']['TEST_REQUESTS']['title'] = 'Старое';
+    $portal['smart_processes']['TEST_REQUESTS']['fields']['INVOICE']['label'] = 'Старое';
+    $portal['smart_processes']['TEST_REQUESTS']['stages'][1]['name'] = 'Старое';
+    $ops = array_merge(Diff::compute($spec, emptyPortal())['ops'], Diff::compute($spec, $portal)['ops']);
+    $seen = [];
+    foreach ($ops as $op) {
+        $text = Diff::describe($op);
+        assertTrue(!str_starts_with($text, '{'), "нет описания для {$op['op']}");
+        $seen[$op['op']] = true;
+    }
+    assertSame(15, count($seen), 'покрыты все виды операций: ' . implode(', ', array_keys($seen)));
+});

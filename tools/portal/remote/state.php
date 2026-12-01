@@ -1,0 +1,199 @@
+<?php
+// Живое состояние портала в каноническом виде спецификации (src/Spec.php) — только чтение.
+// Вход: modules — список модулей d16.* для опций (null — все установленные d16.*).
+// Сверх спецификации: items у стадий, members у групп, settings у полей, unmanaged — что CLI не видит.
+
+$state = ['groups' => [], 'smart_processes' => [], 'crm_roles' => [], 'modules' => [], 'unmanaged' => []];
+
+// 1. Валюты
+$state['currencies'] = [
+    'base' => (string) \CCrmCurrency::GetBaseCurrencyID() ?: null,
+    'list' => array_keys(\Bitrix\Currency\CurrencyManager::getCurrencyList()),
+];
+sort($state['currencies']['list']);
+
+// 2. Группы
+foreach (portal_groups() as $code => $group) {
+    $state['groups'][$code] = ['name' => $group['name'], 'description' => $group['description'],
+        'members' => count((array) \CGroup::GetGroupUser($group['id']))];
+}
+ksort($state['groups']);
+
+// 3. Смарт-процессы
+$types = portal_types();
+$typeClass = \Bitrix\Crm\Service\Container::getInstance()->getDynamicTypeDataClass();
+foreach ($typeClass::getList(['select' => ['ID', 'TITLE', 'CODE']])->fetchAll() as $row) {
+    if (!in_array((string) $row['CODE'], array_keys($types), true)) {
+        $state['unmanaged'][] = "смарт-процесс «{$row['TITLE']}» без символьного кода (CODE) — CLI его не видит";
+    }
+}
+$codeByEntityTypeId = [];
+foreach ($types as $code => $type) {
+    $codeByEntityTypeId[(int) $type->getEntityTypeId()] = $code;
+}
+foreach ($types as $code => $type) {
+    $factory = \Bitrix\Crm\Service\Container::getInstance()->getFactory((int) $type->getEntityTypeId());
+    $features = [];
+    foreach (PortalModel::FEATURES as $key => $column) {
+        $features[$key] = (bool) $type->get($column);
+    }
+    ksort($features);
+
+    // стадии воронки по умолчанию, по порядку SORT
+    $stages = [];
+    $category = $factory->getDefaultCategory();
+    if ($category) {
+        $prefix = portal_stage_prefix($factory, $category->getId());
+        $list = iterator_to_array($factory->getStages($category->getId()));
+        usort($list, fn ($a, $b) => [$a->getSort(), $a->getId()] <=> [$b->getSort(), $b->getId()]);
+        foreach ($list as $stage) {
+            $statusId = (string) $stage->getStatusId();
+            $semantics = (string) $stage->getSemantics();
+            $stages[] = [
+                'code' => str_starts_with($statusId, $prefix) ? substr($statusId, strlen($prefix)) : $statusId,
+                'name' => (string) $stage->getName(),
+                'semantics' => $semantics === \Bitrix\Crm\PhaseSemantics::SUCCESS ? 'success'
+                    : ($semantics === \Bitrix\Crm\PhaseSemantics::FAILURE ? 'fail' : 'process'),
+                'color' => strtoupper((string) $stage->getColor()),
+                'items' => (int) $factory->getItemsCount(['=STAGE_ID' => $statusId]),
+            ];
+        }
+    }
+
+    // пользовательские поля: код — суффикс UF_CRM_<ID типа>_
+    $fields = [];
+    $ufPrefix = 'UF_CRM_' . $type->getId() . '_';
+    $rs = \CUserTypeEntity::GetList(['SORT' => 'ASC', 'ID' => 'ASC'], ['ENTITY_ID' => $factory->getUserFieldEntityId(), 'LANG' => 'ru']);
+    while ($uf = $rs->Fetch()) {
+        $name = (string) $uf['FIELD_NAME'];
+        if (!str_starts_with($name, $ufPrefix)) {
+            $state['unmanaged'][] = "{$code}: поле {$name} названо не по схеме {$ufPrefix}<КОД> — CLI его не видит";
+            continue;
+        }
+        $settings = is_array($uf['SETTINGS']) ? $uf['SETTINGS'] : [];
+        $field = ['label' => (string) $uf['EDIT_FORM_LABEL'], 'type' => (string) $uf['USER_TYPE_ID'],
+            'required' => $uf['MANDATORY'] === 'Y', 'multiple' => $uf['MULTIPLE'] === 'Y'];
+        if ($uf['USER_TYPE_ID'] === 'crm') {
+            $link = [];
+            foreach ($settings as $key => $on) {
+                if ($on !== 'Y') {
+                    continue;
+                }
+                if (preg_match('/^DYNAMIC_(\d+)$/', (string) $key, $m)) {
+                    $link[] = $codeByEntityTypeId[(int) $m[1]] ?? (string) $key;
+                } else {
+                    $link[] = (string) $key;
+                }
+            }
+            sort($link);
+            $field['link'] = $link;
+        }
+        ksort($settings);
+        $field['settings'] = $settings;
+        $fields[substr($name, strlen($ufPrefix))] = $field;
+    }
+    ksort($fields);
+
+    // карточка: общая настройка (scope C) воронки по умолчанию
+    $card = null;
+    if ($category) {
+        $config = new \Bitrix\Crm\Entity\EntityEditorConfig($factory->getEntityTypeId(), $portalAdminId,
+            \Bitrix\Crm\Entity\EntityEditorConfigScope::COMMON, ['CATEGORY_ID' => $category->getId()]);
+        $sections = $config->get();
+        if (is_array($sections)) {
+            $card = [];
+            foreach ($sections as $section) {
+                $names = [];
+                foreach ((array) ($section['elements'] ?? []) as $element) {
+                    $name = (string) ($element['name'] ?? '');
+                    $names[] = str_starts_with($name, $ufPrefix) ? substr($name, strlen($ufPrefix)) : $name;
+                }
+                $card[] = ['block' => (string) ($section['name'] ?? ''), 'title' => (string) ($section['title'] ?? ''), 'fields' => $names];
+            }
+        }
+    }
+
+    $state['smart_processes'][$code] = ['title' => (string) $type->getTitle(), 'features' => $features,
+        'stages' => $stages, 'fields' => $fields, 'card' => $card];
+}
+ksort($state['smart_processes']);
+
+// 4. Роли CRM с символьным кодом: участники и права
+$groupsById = [];
+foreach (portal_groups() as $code => $group) {
+    $groupsById[$group['id']] = $code;
+}
+$entities = portal_permission_entities($types);
+$levels = array_flip(portal_levels());
+$known = array_merge(PortalModel::ATTR_PERMS, [PortalModel::TRANSITION]);
+$roles = \Bitrix\Crm\Security\Role\Model\RoleTable::getList(['select' => ['ID', 'NAME', 'CODE']])->fetchAll();
+foreach ($roles as $role) {
+    $code = (string) $role['CODE'];
+    if ($code === '' || !preg_match(PortalModel::CODE_PATTERN, $code)) {
+        continue;
+    }
+    $members = [];
+    foreach (\Bitrix\Crm\Security\Role\Model\RoleRelationTable::getList(['filter' => ['=ROLE_ID' => $role['ID']],
+        'select' => ['RELATION']])->fetchAll() as $rel) {
+        $relation = (string) $rel['RELATION'];
+        $members[] = preg_match('/^G(\d+)$/', $relation, $m) && isset($groupsById[(int) $m[1]])
+            ? 'group:' . $groupsById[(int) $m[1]] : 'raw:' . $relation;
+    }
+    sort($members);
+    $permissions = [];
+    $other = [];
+    foreach (\Bitrix\Crm\Security\Role\Model\RolePermissionTable::getList(['filter' => ['=ROLE_ID' => $role['ID']],
+        'select' => ['ENTITY', 'FIELD', 'FIELD_VALUE', 'PERM_TYPE', 'ATTR', 'SETTINGS']])->fetchAll() as $row) {
+        $perm = (string) $row['PERM_TYPE'];
+        if (!in_array($perm, $known, true)) {
+            $other[$perm] = true;
+            continue;
+        }
+        $entity = (string) $row['ENTITY'];
+        $prefix = $entities[$entity]['prefix'] ?? '';
+        $key = $entities[$entity]['code'] ?? $entity;
+        $toCode = fn (string $stage) => $prefix !== '' && str_starts_with($stage, $prefix) ? substr($stage, strlen($prefix)) : $stage;
+        if ($perm === PortalModel::TRANSITION) {
+            $settings = array_values(array_map('strval', (array) ($row['SETTINGS'] ?? [])));
+            $words = array_flip(PortalModel::TRANSITION_WORDS);
+            $value = null;
+            foreach ($settings as $setting) {
+                if (isset($words[$setting])) {
+                    $value = $words[$setting];
+                }
+            }
+            if ($value === null) {
+                $value = array_map($toCode, $settings);
+                sort($value);
+            }
+        } else {
+            $value = $levels[trim((string) $row['ATTR'])] ?? 'none';
+        }
+        if ((string) $row['FIELD'] === '-') {
+            $permissions[$key][$perm]['default'] = $value;
+        } else {
+            $permissions[$key][$perm]['stages'][$toCode((string) $row['FIELD_VALUE'])] = $value;
+        }
+    }
+    if ($other) {
+        $state['unmanaged'][] = "роль {$code}: права " . implode(', ', array_keys($other)) . ' вне спецификации — apply их сохраняет';
+    }
+    $state['crm_roles'][$code] = ['name' => (string) $role['NAME'], 'members' => $members, 'permissions' => $permissions];
+}
+ksort($state['crm_roles']);
+
+// 5. Опции модулей d16.*
+$modules = portal_input('modules');
+if (!is_array($modules)) {
+    $modules = array_values(array_filter(array_keys(\Bitrix\Main\ModuleManager::getInstalledModules()),
+        fn ($m) => str_starts_with((string) $m, 'd16.')));
+}
+foreach ($modules as $module) {
+    $installed = \Bitrix\Main\ModuleManager::isModuleInstalled($module);
+    $options = $installed ? \Bitrix\Main\Config\Option::getForModule($module) : [];
+    ksort($options);
+    $state['modules'][$module] = ['installed' => $installed, 'options' => array_map('strval', $options)];
+}
+
+$state['meta'] = ['main' => defined('SM_VERSION') ? SM_VERSION : '', 'crm' => \Bitrix\Main\ModuleManager::getVersion('crm')];
+portal_out($state);

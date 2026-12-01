@@ -1,0 +1,49 @@
+# Синтетическая спецификация для тестов: заявки на оплату по проектам (обезличено)
+version: 1
+currencies:
+  base: KZT
+  list: [KZT, USD]
+groups:
+  TEST_APPROVERS:
+    name: Согласующие
+    description: Любой из группы согласует заявку
+smart_processes:
+  TEST_PROJECTS:
+    title: Проекты
+    features: {stages: false, use_in_userfield: true}
+    fields:
+      MANAGER: {label: Руководитель, type: employee, required: true}
+  TEST_REQUESTS:
+    title: Заявки
+    features: {bizproc: true, automation: true, products: true}
+    stages:
+      - {code: NEW, name: Новые}
+      - {code: APPROVAL, name: Согласование}
+      - {code: PAID, name: Оплачено, color: "#00AA00"}
+      - {code: SUCCESS, name: Успех, semantics: success}
+      - {code: FAIL, name: Провал, semantics: fail}
+    fields:
+      PROJECT: {label: Проект, type: crm, required: true, link: [TEST_PROJECTS]}
+      INVOICE: {label: Счёт на оплату, type: file, required: true}
+      APPROVED: {label: Согласовано, type: boolean}
+    card:
+      - block: main
+        title: Заявка
+        fields: [TITLE, OPPORTUNITY_WITH_CURRENCY, PROJECT, INVOICE]
+      - block: approval
+        title: Согласование
+        fields: [APPROVED]
+crm_roles:
+  TEST_TREASURER:
+    name: Казначей
+    members: [group:TEST_APPROVERS]
+    permissions:
+      TEST_REQUESTS:
+        READ: all
+        WRITE: {default: none, stages: {PAID: all}}
+        DELETE: none
+        TRANSITION: {default: blocked, stages: {APPROVAL: [PAID]}}
+modules:
+  d16.registry:
+    enabled: true
+    pairs: [{parent: TEST_PROJECTS, child: TEST_REQUESTS}]

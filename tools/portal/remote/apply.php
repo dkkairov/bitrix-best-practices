@@ -1,0 +1,300 @@
+<?php
+// Выполнение операций плана (src/Diff.php) по порядку; на первой ошибке — стоп.
+// Вход: ops. ID разрешаются здесь, по кодам, в момент выполнения: тип, созданный первой операцией,
+// уже виден следующим. Операции терпимы к повтору: создать существующее — обновить, удалить
+// отсутствующее — пропустить.
+
+$done = [];
+foreach ((array) portal_input('ops', []) as $i => $op) {
+    try {
+        $message = portal_apply_op($op, $portalAdminId);
+    } catch (\Throwable $e) {
+        $message = $e->getMessage() . ' (' . basename($e->getFile()) . ':' . $e->getLine() . ')';
+        portal_out(['done' => $done, 'failed' => ['index' => $i, 'op' => $op['op'] ?? '?', 'message' => $message]]);
+        exit(0);
+    }
+    if ($message !== true) {
+        portal_out(['done' => $done, 'failed' => ['index' => $i, 'op' => $op['op'] ?? '?', 'message' => (string) $message]]);
+        exit(0);
+    }
+    $done[] = $i;
+}
+portal_out(['done' => $done, 'failed' => null]);
+
+/** @return true|string true — выполнено, строка — ошибка */
+function portal_apply_op(array $op, int $adminId): true|string
+{
+    switch ($op['op']) {
+        case 'currency.add':
+            if (\Bitrix\Currency\CurrencyManager::getCurrencyList()[$op['code']] ?? null) {
+                return true;
+            }
+            $info = \Bitrix\Currency\CurrencyClassifier::getCurrency($op['code'], ['ru', 'en'])
+                ?? portal_fail("валюты {$op['code']} нет в классификаторе модуля currency");
+            $lang = [];
+            foreach (['ru', 'en'] as $lid) {
+                $row = $info[strtoupper($lid)] ?? $info['DEFAULT'];
+                $lang[$lid] = array_intersect_key($row, array_flip(['FULL_NAME', 'FORMAT_STRING', 'DEC_POINT',
+                    'THOUSANDS_VARIANT', 'DECIMALS'])) + ['HIDE_ZERO' => 'Y'];
+            }
+            // Курс 1:1 — курсы CLI не ведёт (решение 0004: суммы без пересчёта)
+            $ok = \CCurrency::Add(['CURRENCY' => $op['code'], 'NUMCODE' => $info['NUM_CODE'] ?? '', 'AMOUNT' => 1,
+                'AMOUNT_CNT' => 1, 'SORT' => 100, 'LANG' => $lang]);
+            return $ok ? true : 'валюта ' . $op['code'] . ': ' . portal_errors(null);
+
+        case 'currency.base':
+            \CCrmCurrency::SetBaseCurrencyID($op['code']);
+            \CCrmCurrency::SetAccountCurrencyID($op['code']);
+            return \Bitrix\Currency\CurrencyManager::getBaseCurrency() === $op['code']
+                ? true : "базовая валюта не сменилась на {$op['code']}";
+
+        case 'group.create':
+        case 'group.update':
+            $group = portal_groups()[$op['code']] ?? null;
+            $fields = ['NAME' => $op['name'], 'DESCRIPTION' => $op['description']];
+            $cgroup = new \CGroup();
+            if ($group === null) {
+                $id = $cgroup->Add($fields + ['ACTIVE' => 'Y', 'C_SORT' => 100, 'STRING_ID' => $op['code']]);
+                return $id ? true : "группа {$op['code']}: " . $cgroup->LAST_ERROR;
+            }
+            return $cgroup->Update($group['id'], $fields) ? true : "группа {$op['code']}: " . $cgroup->LAST_ERROR;
+
+        case 'type.create':
+        case 'type.update':
+            $class = \Bitrix\Crm\Service\Container::getInstance()->getDynamicTypeDataClass();
+            $type = $class::getList(['filter' => ['=CODE' => $op['code']]])->fetchObject();
+            if (!$type) {
+                $type = $class::createObject();
+                $type->set('NAME', $op['code']);
+                $type->set('CODE', $op['code']);
+            }
+            $type->set('TITLE', $op['title']);
+            foreach ($op['features'] as $key => $on) {
+                $type->set(PortalModel::FEATURES[$key], (bool) $on);
+            }
+            $result = $type->save();
+            if (!$result->isSuccess()) {
+                return "смарт-процесс {$op['code']}: " . portal_errors($result);
+            }
+            portal_category(portal_factory($op['code']));
+            return true;
+
+        case 'stage.create':
+        case 'stage.update':
+            return portal_stage_save($op);
+
+        case 'stage.delete':
+            $factory = portal_factory($op['process']);
+            $category = portal_category($factory);
+            $statusId = portal_stage_prefix($factory, $category->getId()) . $op['code'];
+            $row = portal_stage_row($factory, $category->getId(), $statusId);
+            if (!$row) {
+                return true;
+            }
+            if (in_array($op['code'], PortalModel::SYSTEM_STAGES, true) || $row['SYSTEM'] === 'Y') {
+                return "{$op['process']}: системную стадию {$op['code']} удалить нельзя";
+            }
+            if (($count = $factory->getItemsCount(['=STAGE_ID' => $statusId])) > 0) {
+                return "{$op['process']}: в стадии {$op['code']} элементов: {$count}";
+            }
+            $result = \Bitrix\Crm\StatusTable::delete($row['ID']);
+            return $result->isSuccess() ? true : "{$op['process']}: стадия {$op['code']}: " . portal_errors($result);
+
+        case 'stages.order':
+            $factory = portal_factory($op['process']);
+            $category = portal_category($factory);
+            $prefix = portal_stage_prefix($factory, $category->getId());
+            foreach (array_values($op['order']) as $n => $code) {
+                $row = portal_stage_row($factory, $category->getId(), $prefix . $code)
+                    ?? portal_fail("{$op['process']}: нет стадии {$code} для сортировки");
+                $result = \Bitrix\Crm\StatusTable::update($row['ID'], ['SORT' => ($n + 1) * 10]);
+                if (!$result->isSuccess()) {
+                    return "{$op['process']}: порядок стадии {$code}: " . portal_errors($result);
+                }
+            }
+            return true;
+
+        case 'field.create':
+        case 'field.update':
+            return portal_field_save($op);
+
+        case 'card.set':
+            return portal_card_set($op, $adminId);
+
+        case 'role.set':
+            return portal_role_set($op);
+
+        case 'option.set':
+            \Bitrix\Main\Config\Option::set($op['module'], $op['name'], (string) $op['value']);
+            return true;
+    }
+    return 'неизвестная операция ' . $op['op'];
+}
+
+function portal_stage_row(\Bitrix\Crm\Service\Factory $factory, int $categoryId, string $statusId): ?array
+{
+    return \Bitrix\Crm\StatusTable::getList(['filter' => ['=ENTITY_ID' => $factory->getStagesEntityId($categoryId),
+        '=STATUS_ID' => $statusId]])->fetch() ?: null;
+}
+
+function portal_stage_save(array $op): true|string
+{
+    $factory = portal_factory($op['process']);
+    $category = portal_category($factory);
+    $statusId = portal_stage_prefix($factory, $category->getId()) . $op['code'];
+    $semantics = match ($op['semantics']) {
+        'success' => \Bitrix\Crm\PhaseSemantics::SUCCESS,
+        'fail' => \Bitrix\Crm\PhaseSemantics::FAILURE,
+        default => null,
+    };
+    $color = $op['color'] ?? match ($op['semantics']) {
+        'success' => \Bitrix\Crm\StatusTable::DEFAULT_SUCCESS_COLOR,
+        'fail' => \Bitrix\Crm\StatusTable::DEFAULT_FAILURE_COLOR,
+        default => \Bitrix\Crm\StatusTable::DEFAULT_PROCESS_COLOR,
+    };
+    $row = portal_stage_row($factory, $category->getId(), $statusId);
+    if ($row) {
+        $fields = ['NAME' => $op['name'], 'SEMANTICS' => $semantics];
+        if (isset($op['color'])) {
+            $fields['COLOR'] = $op['color'];
+        }
+        $result = \Bitrix\Crm\StatusTable::update($row['ID'], $fields);
+    } else {
+        // Сортировку задаёт следующая операция stages.order; пока — в конец рабочих стадий
+        $result = \Bitrix\Crm\StatusTable::add(['ENTITY_ID' => $factory->getStagesEntityId($category->getId()),
+            'STATUS_ID' => $statusId, 'NAME' => $op['name'], 'NAME_INIT' => $op['name'], 'SORT' => 1000,
+            'SYSTEM' => 'N', 'COLOR' => $color, 'SEMANTICS' => $semantics, 'CATEGORY_ID' => $category->getId()]);
+    }
+    return $result->isSuccess() ? true : "{$op['process']}: стадия {$op['code']}: " . portal_errors($result);
+}
+
+function portal_field_save(array $op): true|string
+{
+    $type = portal_type($op['process']);
+    $factory = portal_factory($op['process']);
+    $entityId = $factory->getUserFieldEntityId();
+    $name = PortalModel::ufName((int) $type->getId(), $op['code']);
+    $existing = \CUserTypeEntity::GetList([], ['ENTITY_ID' => $entityId, 'FIELD_NAME' => $name])->Fetch() ?: null;
+    $settings = $existing && is_array($existing['SETTINGS']) ? $existing['SETTINGS'] : [];
+    foreach ($op['settings'] ?? [] as $key => $value) {
+        $settings[$key] = $value;
+    }
+    if ($op['field_type'] === 'crm') {
+        foreach ($settings as $key => $value) {
+            if ($value === 'Y' && (preg_match('/^DYNAMIC_\d+$/', (string) $key) || in_array($key, ['LEAD', 'DEAL', 'CONTACT', 'COMPANY'], true))) {
+                $settings[$key] = 'N';
+            }
+        }
+        foreach ($op['link'] as $target) {
+            $key = in_array($target, ['LEAD', 'DEAL', 'CONTACT', 'COMPANY'], true)
+                ? $target : 'DYNAMIC_' . portal_type($target)->getEntityTypeId();
+            $settings[$key] = 'Y';
+        }
+    }
+    $labels = ['ru' => $op['label'], 'en' => $op['label']];
+    $fields = ['MANDATORY' => $op['required'] ? 'Y' : 'N', 'SETTINGS' => $settings, 'EDIT_FORM_LABEL' => $labels,
+        'LIST_COLUMN_LABEL' => $labels, 'LIST_FILTER_LABEL' => $labels];
+    $entity = new \CUserTypeEntity();
+    if ($existing) {
+        return $entity->Update($existing['ID'], $fields) ? true : "{$op['process']}.{$op['code']}: " . portal_errors(null);
+    }
+    $id = $entity->Add($fields + ['ENTITY_ID' => $entityId, 'FIELD_NAME' => $name, 'USER_TYPE_ID' => $op['field_type'],
+        'XML_ID' => $op['code'], 'MULTIPLE' => $op['multiple'] ? 'Y' : 'N', 'SHOW_IN_LIST' => 'Y', 'EDIT_IN_LIST' => 'Y']);
+    return $id ? true : "{$op['process']}.{$op['code']}: " . portal_errors(null);
+}
+
+function portal_card_set(array $op, int $adminId): true|string
+{
+    $type = portal_type($op['process']);
+    $factory = portal_factory($op['process']);
+    $category = portal_category($factory);
+    $ufPrefix = 'UF_CRM_' . $type->getId() . '_';
+    $own = [];
+    $rs = \CUserTypeEntity::GetList([], ['ENTITY_ID' => $factory->getUserFieldEntityId()]);
+    while ($uf = $rs->Fetch()) {
+        $own[substr((string) $uf['FIELD_NAME'], strlen($ufPrefix))] = (string) $uf['FIELD_NAME'];
+    }
+    $sections = [];
+    foreach ($op['blocks'] as $block) {
+        $elements = [];
+        foreach ($block['fields'] as $field) {
+            $elements[] = ['name' => $own[$field] ?? $field];
+        }
+        $sections[] = ['name' => $block['block'], 'title' => $block['title'], 'type' => 'section', 'elements' => $elements];
+    }
+    $config = new \Bitrix\Crm\Entity\EntityEditorConfig($factory->getEntityTypeId(), $adminId,
+        \Bitrix\Crm\Entity\EntityEditorConfigScope::COMMON, ['CATEGORY_ID' => $category->getId()]);
+    $errors = [];
+    if (!$config->check($sections, $errors)) {
+        return "{$op['process']}: карточка: " . implode('; ', $errors);
+    }
+    // Личные настройки карточки перекрыли бы общую — карточка по спецификации у всех
+    $config->forceCommonScopeForAll();
+    $config->set($sections);
+    return true;
+}
+
+function portal_role_set(array $op): true|string
+{
+    $types = portal_types();
+    $entityByCode = [];
+    foreach (portal_permission_entities($types) as $entity => $info) {
+        $entityByCode[$info['code']] = ['entity' => $entity, 'prefix' => $info['prefix']];
+    }
+    $levels = portal_levels();
+    $permissions = [];
+    foreach ($op['permissions'] as $key => $perms) {
+        $entity = $entityByCode[$key]['entity'] ?? $key;
+        $prefix = $entityByCode[$key]['prefix'] ?? '';
+        foreach ($perms as $perm => $value) {
+            $encode = function ($v) use ($perm, $levels, $prefix) {
+                if ($perm !== PortalModel::TRANSITION) {
+                    return ['ATTR' => $levels[$v ?? 'none'], 'SETTINGS' => null];
+                }
+                $settings = is_array($v) ? array_map(fn ($s) => $prefix . $s, $v)
+                    : [PortalModel::TRANSITION_WORDS[$v ?? 'blocked']];
+                return ['ATTR' => '', 'SETTINGS' => $settings];
+            };
+            // у TRANSITION без умолчания строки «-» нет — иначе state прочтёт её как blocked
+            if ($value['default'] !== null || $perm !== PortalModel::TRANSITION) {
+                $permissions[$entity][$perm]['-'] = $encode($value['default']);
+            }
+            foreach ($value['stages'] as $stage => $stageValue) {
+                $permissions[$entity][$perm]['STAGE_ID'][$prefix . $stage] = $encode($stageValue);
+            }
+        }
+    }
+    $role = \Bitrix\Crm\Security\Role\Model\RoleTable::getList(['filter' => ['=CODE' => $op['code']], 'select' => ['ID']])->fetch();
+    $crmRole = new \CCrmRole();
+    if ($role) {
+        $roleId = (int) $role['ID'];
+        // права вне спецификации (не READ…TRANSITION) сохраняем как есть
+        $known = array_merge(PortalModel::ATTR_PERMS, [PortalModel::TRANSITION]);
+        foreach (\CCrmRole::getRolePermissionsAndSettings($roleId) as $entity => $perms) {
+            foreach ($perms as $perm => $value) {
+                if (!in_array($perm, $known, true)) {
+                    $permissions[$entity][$perm] = $value;
+                }
+            }
+        }
+    } else {
+        $fields = ['NAME' => $op['name'], 'CODE' => $op['code'], 'IS_SYSTEM' => 'N', 'PERMISSIONS' => []];
+        $roleId = (int) $crmRole->Add($fields);
+        if (!$roleId) {
+            return "роль {$op['code']}: " . ($fields['RESULT_MESSAGE'] ?? $crmRole->LAST_ERROR);
+        }
+    }
+    $fields = ['NAME' => $op['name'], 'PERMISSIONS' => $permissions];
+    if (!$crmRole->Update($roleId, $fields)) {
+        return "роль {$op['code']}: " . ($fields['RESULT_MESSAGE'] ?? $crmRole->LAST_ERROR);
+    }
+    $groups = portal_groups();
+    $relations = [];
+    foreach ($op['members'] as $member) {
+        $code = substr($member, strlen('group:'));
+        $relations[] = 'G' . ($groups[$code]['id'] ?? portal_fail("роль {$op['code']}: нет группы {$code}"));
+    }
+    \Bitrix\Crm\Security\Role\Model\RoleRelationTable::updateForRole($roleId, $relations);
+    \CCrmRole::ClearCache();
+    return true;
+}

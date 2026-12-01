@@ -1,0 +1,66 @@
+<?php
+/**
+ * Словарь модели портала: что спецификация называет словами, а портал — флагами и буквами.
+ * Файл уходит и на сервер портала (склеивается со скриптами remote/), поэтому — без namespace и use,
+ * совместим с PHP 8.2.
+ */
+
+declare(strict_types=1);
+
+final class PortalModel
+{
+    /** Возможности смарт-процесса: ключ спецификации → столбец TypeTable. */
+    public const FEATURES = [
+        'stages' => 'IS_STAGES_ENABLED',
+        'categories' => 'IS_CATEGORIES_ENABLED',
+        'begin_close_dates' => 'IS_BEGIN_CLOSE_DATES_ENABLED',
+        'client' => 'IS_CLIENT_ENABLED',
+        'use_in_userfield' => 'IS_USE_IN_USERFIELD_ENABLED',
+        'products' => 'IS_LINK_WITH_PRODUCTS_ENABLED',
+        'crm_tracking' => 'IS_CRM_TRACKING_ENABLED',
+        'mycompany' => 'IS_MYCOMPANY_ENABLED',
+        'documents' => 'IS_DOCUMENTS_ENABLED',
+        'source' => 'IS_SOURCE_ENABLED',
+        'observers' => 'IS_OBSERVERS_ENABLED',
+        'recurring' => 'IS_RECURRING_ENABLED',
+        'recyclebin' => 'IS_RECYCLEBIN_ENABLED',
+        'automation' => 'IS_AUTOMATION_ENABLED',
+        'bizproc' => 'IS_BIZ_PROC_ENABLED',
+        'open_permissions' => 'IS_SET_OPEN_PERMISSIONS',
+        'payments' => 'IS_PAYMENTS_ENABLED',
+        'counters' => 'IS_COUNTERS_ENABLED',
+    ];
+
+    /** Стадии, которые создаёт сам портал вместе с типом (crm, Scenario\DefaultStages). */
+    public const DEFAULT_STAGES = ['NEW', 'PREPARATION', 'CLIENT', 'SUCCESS', 'FAIL'];
+
+    /** Системные стадии: их нельзя удалить, в спецификации они обязательны. */
+    public const SYSTEM_STAGES = ['NEW', 'SUCCESS', 'FAIL'];
+
+    public const SEMANTICS = ['process', 'success', 'fail'];
+
+    /** Типы пользовательских полей, которые CLI создаёт (USER_TYPE_ID). */
+    public const FIELD_TYPES = ['string', 'integer', 'double', 'boolean', 'date', 'datetime', 'file',
+        'employee', 'url', 'money', 'crm'];
+
+    /** Уровни доступа роли CRM по возрастанию; на портале — константы BX_CRM_PERM_*. */
+    public const LEVELS = ['none', 'self', 'department', 'subdepartments', 'open', 'all'];
+
+    /** Права с уровнем доступа (ATTR). */
+    public const ATTR_PERMS = ['READ', 'ADD', 'WRITE', 'DELETE', 'EXPORT', 'IMPORT', 'AUTOMATION'];
+
+    /** Право «переход на стадию»: значение — слово или список стадий (SETTINGS). */
+    public const TRANSITION = 'TRANSITION';
+    public const TRANSITION_WORDS = ['any' => 'ANY', 'blocked' => 'BLOCKED', 'inherit' => 'INHERIT'];
+
+    /** Код смарт-процесса, группы, роли, стадии: латиница в верхнем регистре. */
+    public const CODE_PATTERN = '/^[A-Z][A-Z0-9_]{0,49}$/';
+
+    /** Код поля: суффикс UF_CRM_<ID типа>_; у полей, заведённых мастером, — цифры. */
+    public const FIELD_CODE_PATTERN = '/^[A-Z0-9][A-Z0-9_]{0,29}$/';
+
+    public static function ufName(int $typeId, string $code): string
+    {
+        return 'UF_CRM_' . $typeId . '_' . $code;
+    }
+}

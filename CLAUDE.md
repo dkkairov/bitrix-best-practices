@@ -56,6 +56,8 @@ tools/<name>/           утилиты: tools/bpt — разбор/сборка/
                         tools/bpt-eval — прогон задач на стенде и оценка;
                         tools/portal — портал как код: спецификация ↔ живой портал (plan/apply/pull);
                         tools/wiki-lint — механические проверки вики (запускает /wiki:lint)
+plugins/<name>/         плагины Claude Code (каталог — .claude-plugin/marketplace.json): process —
+                        интервью о процессе → паспорт → презентация; правка скилла = +version
 work/                   рабочие файлы по клиентам (спецификации, снимки, сборки) — в .gitignore
 ```
 

@@ -1,0 +1,18 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "bitrix-best-practices",
+  "description": "Скиллы интегратора D16 для внедрения Битрикс24: разбор процессов клиента и их оформление.",
+  "owner": {
+    "name": "D16"
+  },
+  "plugins": [
+    {
+      "name": "process",
+      "source": "./plugins/process",
+      "description": "Бизнес-аналитик: интервью о процессе клиента → паспорт процесса → презентация-схема для руководства.",
+      "version": "0.1.0",
+      "category": "productivity",
+      "keywords": ["bpmn", "бизнес-процесс", "интервью", "битрикс24", "презентация"]
+    }
+  ]
+}

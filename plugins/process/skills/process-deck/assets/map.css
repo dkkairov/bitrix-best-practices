@@ -1,0 +1,20 @@
+/* Правила для слайда-схемы процесса. Цвета — дизайн-система D16; жёлтый второй полосы — по просьбе
+   заказчика (белые — первая сущность, жёлтые — вторая). Кладётся в project/deck.css деки. */
+:root{--ink:#111111;--paper:#FBFAF8;--card:#FFFFFF;--ink-soft:#3A3836;--muted:#6E6A67;--accent-deep:#B93A1F;
+  --band-1:#FFFFFF;--band-1-pool:#FFFFFF;--band-2:#FCEBA6;--band-2-pool:#FFFBEB;--band-3:#D6E8F5;--band-3-pool:#F2F8FC;}
+section.dg{padding:0;}
+.dt{position:absolute;left:64px;top:36px;width:1792px;}
+.sub{position:absolute;left:64px;top:112px;width:1792px;color:var(--muted);}
+/* карточка стадии */
+.sg{position:absolute;box-sizing:border-box;border:3px solid var(--ink);border-radius:16px;display:flex;flex-direction:column;justify-content:center;align-items:center;padding:8px 12px;gap:4px;}
+.sg-p{background:var(--band-1);}
+.sg-r{background:var(--band-2);}
+.sg-3{background:var(--band-3);}
+.sg-end{border-width:6px;}
+.sn{font-size:24px;line-height:1.15;font-weight:700;text-align:center;color:var(--ink);}
+.sd{font-size:24px;line-height:1.15;text-align:center;color:var(--ink-soft);}
+/* подпись полосы и подписи стрелок */
+.pl{position:absolute;font-size:24px;line-height:1.2;font-weight:700;letter-spacing:3px;color:var(--ink);}
+.lb{position:absolute;font-size:24px;line-height:1.25;color:var(--ink-soft);}
+.lb-r{text-align:right;}
+.lb-k{font-weight:700;color:var(--accent-deep);}

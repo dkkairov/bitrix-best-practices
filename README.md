@@ -77,3 +77,24 @@
   только заглушки (`<пароль>`, `<домен-портала>`). Реальные значения — в менеджере паролей и `.env`.
   Увидели секрет в материале, который переносите, — вычистите и скажите об этом.
 - Любая правка → обновите `updated`, при необходимости `index.md`, добавьте строку в `log.md`.
+
+## Скиллы Claude Code (плагин `process`)
+
+Репозиторий — ещё и каталог плагинов Claude Code (`.claude-plugin/marketplace.json`). Плагин
+[`process`](plugins/process) — бизнес-аналитик для процессов клиента:
+
+| Скилл | Что делает |
+|---|---|
+| `process-discovery` | читает документы, ведёт интервью по одному вопросу, пишет паспорт процесса в `spec/processes/<код>.md` репозитория клиента, проверяет пересказом |
+| `process-deck` | по паспорту делает презентацию для руководства в Claude Design: титул, одна схема (стадии сущностей полосами, связи пунктиром), «что не входит» |
+
+Установка (один раз):
+
+```
+claude plugin marketplace add dkkairov/bitrix-best-practices
+claude plugin install process@bitrix-best-practices
+```
+
+Обновление: `claude plugin marketplace update bitrix-best-practices`. Правите скилл — поднимите
+`version` в `plugins/process/.claude-plugin/plugin.json` и в `.claude-plugin/marketplace.json`,
+иначе у остальных останется старая версия.

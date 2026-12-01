@@ -5,12 +5,12 @@ module: bizproc
 edition: both
 status: verified
 provenance: mixed
-verified: "2026-06-19 / Bitrix24 cloud + box; автозапуск и запуск из кода — 2026-09-22 / курс 57 dev.1c-bitrix.ru (уроки 20686, 3122, 7399, 8445) и код стенда (коробка, bizproc 26.1075.0, crm 26.800.0); REST-методы сверены через MCP (apidocs.bitrix24.ru) 2026-09-23"
+verified: "2026-06-19 / Bitrix24 cloud + box; автозапуск и запуск из кода — 2026-09-22 / курс 57 dev.1c-bitrix.ru (уроки 20686, 3122, 7399, 8445) и код стенда (коробка, bizproc 26.1075.0, crm 26.800.0); REST-методы сверены через MCP (apidocs.bitrix24.ru) 2026-09-23; сохранение роботов из PHP — стенд 2026-12-01 (коробка, bizproc 26.1800.0)"
 tags: [роботы, триггеры, автоматизация, crm, автозапуск]
 sources: ["[[source-course57-developer]]", "[[source-course57-templates-designer]]", "[[source-course57-actions-crm-disk]]"]
 related: ["[[pattern-robots-vs-bizproc-decision]]", "[[pattern-rest-webhooks-and-events]]", "[[entity-bizproc-template-rest-methods]]", "[[antipattern-bizproc-hardcoded-portal-ids]]", "[[entity-bizproc-activity-description]]", "[[concept-bizproc-engine]]"]
 aliases: ["robots-triggers"]
-updated: "2026-09-23"
+updated: "2026-12-01"
 ---
 
 # Роботы и триггеры
@@ -69,8 +69,14 @@ updated: "2026-09-23"
 - **Шаблоны роботов недоступны в REST:** их нельзя получить, изменить или удалить, а
   [`bizproc.workflow.template.add`](https://apidocs.bitrix24.ru/api-reference/bizproc/template/bizproc-workflow-template-add.html) привязывает шаблон к
   типу документа, но не к стадии. [`bizproc.robot.add`](https://apidocs.bitrix24.ru/api-reference/bizproc/bizproc-robot/bizproc-robot-add.html) лишь
-  регистрирует робота приложения (нужны права администратора и контекст приложения). Перенос роботов между порталами — вручную
+  регистрирует робота приложения (нужны права администратора и контекст приложения). Через REST перенос роботов между порталами — вручную
   ([[entity-bizproc-template-rest-methods|REST-методы шаблонов БП]], сверено 2026-09-16).
+- **В коробке роботов можно записать из PHP:** `new \Bitrix\Bizproc\Automation\Engine\Template($documentType, $stageId)`
+  и `->save($robots, $userId)`, где робот — массив `Name`, `Type` (класс действия без `CBP`),
+  `Activated`, `Properties`, `Delay` (`type`/`value`/`valueType`/`basis`). Стенд 2026-12-01 (коробка,
+  bizproc 26.1800.0, crm 26.2000.0): робот «Сменить стадию» с задержкой «через 3 дня» сохранён на стадию
+  смарт-процесса и прочитан обратно `getRobots()`; срабатывание по таймеру не проверялось. Шаблон роботов
+  стадии — строка `b_bp_workflow_template` с `DOCUMENT_STATUS`.
 - В роботах выбирают конкретных людей и поля — при переносе это
   [[antipattern-bizproc-hardcoded-portal-ids|зашитые ID портала]].
 

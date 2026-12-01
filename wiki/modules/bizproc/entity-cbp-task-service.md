@@ -5,12 +5,12 @@ module: bizproc
 edition: box
 status: verified
 provenance: mixed
-verified: "2026-07-13 / коробка: классический попап заданий и новый UI в карточке смарт-процесса; 2026-09-22 / курс 57 dev.1c-bitrix.ru и код стенда (bizproc 26.1075.0): базовые классы штатных заданий, типы делегирования, выполнение задания из кода; apidocs.bitrix24.ru — bizproc.task.complete"
+verified: "2026-07-13 / коробка: классический попап заданий и новый UI в карточке смарт-процесса; 2026-09-22 / курс 57 dev.1c-bitrix.ru и код стенда (bizproc 26.1075.0): базовые классы штатных заданий, типы делегирования, выполнение задания из кода; apidocs.bitrix24.ru — bizproc.task.complete; 2026-12-01 / код стенда (bizproc 26.1800.0): где хранится решение и комментарий"
 tags: [bizproc, задание, task, класс, делегирование]
 sources: ["[[source-devbook-bizproc]]", "[[source-course57-basics]]", "[[source-course57-actions-core]]", "[[source-course57-developer]]"]
 related: ["[[recipe-bizproc-custom-task-activity]]", "[[entity-cbp-activity]]", "[[concept-bizproc-engine]]", "[[concept-bizproc-activity-catalog]]", "[[entity-bizproc-template-rest-methods]]"]
 aliases: ["bitrix24-cbptaskservice"]
-updated: "2026-09-22"
+updated: "2026-12-01"
 ---
 
 # `CBPTaskService`
@@ -90,6 +90,14 @@ workflow и доставать свойства активити — работ�
   одинокими `<tr>` даст пустое тело задания при видимых кнопках.
 - **Без `Cancel()` и `HandleFault()` в активити** задание останется висеть у людей после отмены
   процесса.
+- **Комментария согласующего нет в таблицах заданий.** `b_bp_task_user` хранит по исполнителю только
+  `STATUS` (да/нет), `DATE_UPDATE` и `ORIGINAL_USER_ID` (делегирование). «Утверждение документа»
+  пишет комментарий в журнал процесса (`b_bp_tracking`) и в свои результаты `Comments` /
+  `LastApproverComment`; событие `OnTaskMarkCompleted($taskId, $userId, $status)` комментария не
+  передаёт и вызывается до записи в журнал. Журнал чистится через `log_cleanup_days` (по умолчанию
+  90 дней), задания уходят в архив (`b_bp_task_archive`). Долговечный лист согласования — своей
+  записью из процесса (своё действие после утверждения), а не чтением этих таблиц. Код стенда
+  2026-12-01 (коробка, bizproc 26.1800.0: `approveactivity.php`, `taskservice.php`, `trackingservice.php`).
 - **Делегирование задаёт действие, а не модуль.** У штатных заданий свойство `DelegationType`, в ядре
   по умолчанию `0` («только подчинённым»); запретить — `2` («никому»).
 

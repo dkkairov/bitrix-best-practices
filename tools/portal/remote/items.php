@@ -76,9 +76,11 @@ foreach ((array) portal_input('ops', []) as $i => $op) {
     }
     $result = $operation->launch();
     if (!$result->isSuccess()) {
+        portal_flush_search_index();
         portal_out(['done' => $done, 'failed' => ['index' => $i, 'message' => portal_errors($result)]]);
         return;
     }
     $done++;
 }
+portal_flush_search_index();
 portal_out(['done' => $done]);

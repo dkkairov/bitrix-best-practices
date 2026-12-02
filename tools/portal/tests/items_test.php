@@ -65,3 +65,13 @@ test('Поле-список: значения по коду; удаление п
     assertSame($spec, $again, 'пометка delete переживает запись в файл');
     assertThrows(fn () => specFromYaml("smart_processes:\n  X_T:\n    title: X\n    fields:\n      K: {label: K, type: enumeration}\n"), 'items');
 });
+
+test('Импорт: после записи — сброс отложенного индекса поиска (иначе элементы не находит поле-привязка)', function () {
+    $code = file_get_contents(dirname(__DIR__) . '/remote/items.php');
+    $write = substr($code, strpos($code, '$context = new'));
+    preg_match_all('/(\S+)\s*\n\s*portal_out\(/', $write, $m);
+    assertTrue(count($m[1]) >= 2, 'в записи два выхода: ошибка и успех');
+    foreach ($m[1] as $before) {
+        assertSame('portal_flush_search_index();', $before, 'перед каждым portal_out записи — сброс индекса');
+    }
+});

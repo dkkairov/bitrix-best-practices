@@ -44,6 +44,18 @@ function portal_out(array $data): void
         . '@@PORTAL-END@@' . PHP_EOL;
 }
 
+/**
+ * Индекс поиска CRM ядро строит отложенно — фоновой задачей в конце хита (Application::terminate()).
+ * У скрипта CLI конца хита нет: без сброса созданные элементы не находит поиск в полях-привязках.
+ */
+function portal_flush_search_index(): void
+{
+    $container = \Bitrix\Crm\Service\Container::getInstance();
+    if (method_exists($container, 'getDeferredSearchIndexer')) {
+        $container->getDeferredSearchIndexer()->flush();
+    }
+}
+
 function portal_fail(string $message): never
 {
     portal_out(['error' => $message]);

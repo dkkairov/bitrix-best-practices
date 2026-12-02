@@ -8,9 +8,9 @@ provenance: empirical
 verified: "2026-12-01 / коробка в Docker: crm 26.2000.0, ui 26.794.0; флаги прочитаны из b_user_option после правки карточки в интерфейсе и записаны tools/portal"
 tags: [crm, smart-process, карточка, entity-editor, класс]
 sources: []
-related: ["[[recipe-crm-card-editor-js-access]]", "[[recipe-crm-hide-card-block-js]]", "[[entity-crm-factory]]"]
+related: ["[[recipe-crm-card-editor-js-access]]", "[[recipe-crm-hide-card-block-js]]", "[[entity-crm-factory]]", "[[concept-smart-process-portal-as-code]]"]
 aliases: []
-updated: "2026-12-01"
+updated: "2026-12-02"
 ---
 
 # `\Bitrix\Crm\Entity\EntityEditorConfig`
@@ -71,3 +71,4 @@ if ($config->check($sections, $errors)) {
 - [[recipe-crm-card-editor-js-access]] — тот же редактор со стороны JS
 - [[recipe-crm-hide-card-block-js]] — скрыть блок карточки на клиенте
 - [[entity-crm-factory]] — тип и воронка, для которых строится настройка
+- [[concept-smart-process-portal-as-code]] — карточка в спецификации смарт-процесса (`card`, `hidden_when_empty`)

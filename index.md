@@ -92,6 +92,7 @@
 - [[antipattern-bizproc-php-code-activity|Действие «PHP код» в шаблонах БП]] · Бизнес-процессы · box
 - [[antipattern-ajax-controller-lowercase-name|Строчное имя контроллера в AJAX-действии]] · Разработка · box
 - [[antipattern-cli-php-as-root|Консольный PHP от root портит кэш портала]] · Разработка · box
+- [[antipattern-verify-without-ui|Проверка внедрения без интерфейса]] · CRM · box
 
 ### Рецепты
 - [[recipe-rest-oauth-app-setup|OAuth-приложение и токены]] · REST · both
@@ -153,6 +154,7 @@
 - [[concept-bizproc-state-machine|БП со статусами: устройство и выбор]] · Бизнес-процессы · both
 - [[concept-crm-universal-api|Universal API CRM: Container → Factory → Item]] · CRM · box
 - [[concept-crm-dictionaries|Справочники CRM: новое читает, старое пишет]] · CRM · box
+- [[concept-smart-process-portal-as-code|Смарт-процессы из спецификации: портал как код]] · СПА · box · проверено на стенде
 - [[concept-request-lifecycle|Жизненный цикл HTTP-запроса]] · Разработка · box
 - [[concept-deferred-functions-and-page-areas|Отложенные функции и зоны страницы]] · Разработка · box · проверено
 - [[concept-d7-orm-entity|Сущность ORM: Table-класс и описание полей]] · Разработка · box

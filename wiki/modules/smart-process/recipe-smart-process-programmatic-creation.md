@@ -8,7 +8,7 @@ provenance: mixed
 verified: "2026-06-08 / коробка; тип создан вживую, элементы заводятся сразу после установки; сверено с «Книгой разработчика Bitrix24» 2026-09-21 (Смарт-процессы — Процессы, Описание; Счёт); REST-методы сверены через MCP (apidocs.bitrix24.ru) 2026-09-23"
 tags: [smart-process, crm, инсталлятор, userfield, идемпотентность, typetable, поиск, именование]
 sources: ["[[source-devbook-crm]]"]
-related: ["[[concept-crm-universal-api]]", "[[recipe-module-structure-and-install]]", "[[entity-smart-process]]", "[[recipe-crm-history-all-fields]]", "[[recipe-smart-process-factory-customization]]", "[[recipe-migrations-as-code]]"]
+related: ["[[concept-crm-universal-api]]", "[[recipe-module-structure-and-install]]", "[[entity-smart-process]]", "[[recipe-crm-history-all-fields]]", "[[recipe-smart-process-factory-customization]]", "[[recipe-migrations-as-code]]", "[[concept-smart-process-portal-as-code]]"]
 aliases: ["bitrix24-create-smart-process-programmatically"]
 updated: "2026-12-02"
 ---
@@ -121,6 +121,7 @@ ID типа, а `entityTypeId` и ID типа на каждом портале �
 - **Ручное создание мастером** — то, от чего уходим: коды полей приходится переносить руками.
 
 ## Связанное
+- [[concept-smart-process-portal-as-code]] — типы клиента из спецификации CLI `tools/portal`: порядок работы и правила
 - [[concept-crm-universal-api]] — откуда `getFactory` и `getDynamicTypeDataClass`
 - [[recipe-crm-history-all-fields]] — что делать с историей созданного типа
 

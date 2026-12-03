@@ -176,8 +176,15 @@ foreach ($types as $code => $type) {
             'stage_prefix' => $category ? portal_stage_prefix($factory, $category->getId()) : '']];
 }
 ksort($state['smart_processes']);
+// типы места — в порядке вкладок (SORT страниц раздела интранета), при равном SORT — по коду
 foreach ($state['sections'] as $section => $info) {
-    sort($state['sections'][$section]['types']);
+    $sort = portal_section_page_sorts($section);
+    $order = [];
+    foreach ($info['types'] as $code) {
+        $order[$code] = [$sort[$state['smart_processes'][$code]['ids']['entity_type_id']] ?? PHP_INT_MAX, $code];
+    }
+    uasort($order, fn ($a, $b) => $a <=> $b);
+    $state['sections'][$section]['types'] = array_keys($order);
 }
 ksort($state['sections']);
 

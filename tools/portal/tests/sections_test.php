@@ -140,3 +140,35 @@ test('Рабочие места: pull — состав роли места, от
     assertTrue(!isset(Spec::fromLive(portalFromSpec($plain), $plain)['crm_roles']['TEST_TREASURER']['section_members']),
         'при одинаковом составе section_members не пишется');
 });
+
+/** Оба типа — в «Финансах»: заявки первыми, проекты вторыми. */
+function orderedSectionsYaml(): string
+{
+    return sectionsYaml("sections:\n  finance:\n    title: Финансы\n    types: [TEST_REQUESTS, TEST_PROJECTS]\n");
+}
+
+test('Рабочие места: порядок types — порядок вкладок; расходится на портале — section.order', function () {
+    $spec = specFromYaml(orderedSectionsYaml());
+    assertSame(['TEST_REQUESTS', 'TEST_PROJECTS'], $spec['sections']['finance']['types']);
+    $portal = portalFromSpec($spec);
+    assertSame([], Diff::compute($spec, $portal)['ops']);
+    $portal['sections']['finance']['types'] = ['TEST_PROJECTS', 'TEST_REQUESTS'];
+    $ops = Diff::compute($spec, $portal)['ops'];
+    assertSame(['section.order::finance'], opNames($ops));
+    assertSame(['TEST_REQUESTS', 'TEST_PROJECTS'], $ops[0]['types']);
+    assertSame(['TEST_PROJECTS', 'TEST_REQUESTS'], $ops[0]['was']);
+    assertTrue(str_contains(Diff::describe($ops[0]), 'порядок вкладок TEST_REQUESTS → TEST_PROJECTS'), Diff::describe($ops[0]));
+});
+
+test('Рабочие места: порядок вкладок задаётся после переноса типов в место', function () {
+    $ops = Diff::compute(specFromYaml(orderedSectionsYaml()), emptyPortal())['ops'];
+    assertTrue(indexOfOp($ops, 'type.section:TEST_REQUESTS') < indexOfOp($ops, 'section.order::finance'), 'после переноса');
+    assertTrue(indexOfOp($ops, 'type.section:TEST_PROJECTS') < indexOfOp($ops, 'section.order::finance'), 'после переноса');
+});
+
+test('Рабочие места: pull — порядок вкладок портала остаётся порядком types', function () {
+    $spec = specFromYaml(orderedSectionsYaml());
+    $portal = portalFromSpec($spec);
+    $portal['sections']['finance']['types'] = ['TEST_PROJECTS', 'TEST_REQUESTS'];
+    assertSame(['TEST_PROJECTS', 'TEST_REQUESTS'], Spec::normalize(Spec::fromLive($portal, $spec))['sections']['finance']['types']);
+});

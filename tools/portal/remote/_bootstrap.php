@@ -215,3 +215,32 @@ function portal_robots(array $documentType, string $statusId): array
     $template = new \Bitrix\Bizproc\Automation\Engine\Template($documentType, $statusId);
     return array_map(fn ($robot) => $robot->toArray(), $template->getRobots());
 }
+
+/** Цифровое рабочее место по коду раздела (адрес /page/<код>/). */
+function portal_section_row(string $code): ?array
+{
+    return \Bitrix\Crm\AutomatedSolution\Entity\AutomatedSolutionTable::getList(['filter' => ['=CODE' => $code],
+        'select' => ['ID', 'TITLE', 'CODE', 'INTRANET_CUSTOM_SECTION_ID']])->fetch() ?: null;
+}
+
+/** Страницы (вкладки) раздела интранета: ID, SORT и тип CRM из SETTINGS «<entityTypeId>_list». */
+function portal_section_pages(int $customSectionId): array
+{
+    if ($customSectionId <= 0 || !\Bitrix\Main\Loader::includeModule('intranet')) {
+        return [];
+    }
+    $pages = [];
+    foreach (\Bitrix\Intranet\CustomSection\Entity\CustomSectionPageTable::getList([
+        'filter' => ['=CUSTOM_SECTION_ID' => $customSectionId], 'select' => ['ID', 'SORT', 'SETTINGS']])->fetchAll() as $row) {
+        $pages[] = ['id' => (int) $row['ID'], 'sort' => (int) $row['SORT'],
+            'entity_type_id' => (int) \Bitrix\Crm\Integration\IntranetManager::getEntityTypeIdByPageSettings((string) $row['SETTINGS'])];
+    }
+    return $pages;
+}
+
+/** SORT вкладок места по entityTypeId типа. */
+function portal_section_page_sorts(string $code): array
+{
+    $row = portal_section_row($code);
+    return $row ? array_column(portal_section_pages((int) $row['INTRANET_CUSTOM_SECTION_ID']), 'sort', 'entity_type_id') : [];
+}

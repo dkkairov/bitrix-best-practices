@@ -298,6 +298,14 @@ final class Diff
                 $this->ops[] = ['op' => 'type.section', 'process' => $type, 'section' => $placement[$type], 'was' => $from];
             }
         }
+        // порядок вкладок: типы спецификации в месте — по SORT страниц; новые типы ядро добавит в конец
+        $liveCode = array_flip($this->renamed);
+        foreach ($want as $code => $section) {
+            $live = array_values(array_intersect($have[$liveCode[$code] ?? $code]['types'] ?? [], $section['types']));
+            if (count($section['types']) > 1 && $live !== $section['types']) {
+                $this->ops[] = ['op' => 'section.order', 'code' => $code, 'types' => $section['types'], 'was' => $live];
+            }
+        }
     }
 
     /**
@@ -420,6 +428,8 @@ final class Diff
             'section.update' => "~ цифровое рабочее место {$op['code']}: "
                 . ($op['find'] !== $op['code'] ? "код {$op['find']} → {$op['code']}, " : '')
                 . "«{$was['title']}» → «{$op['title']}»",
+            'section.order' => "~ цифровое рабочее место {$op['code']}: порядок вкладок " . implode(' → ', $op['types'])
+                . ($op['was'] ? ' (было ' . implode(' → ', $op['was']) . ')' : '') . ' — первая открывается по умолчанию',
             'type.section' => "~ {$op['process']}: место " . ($op['was'] ?? 'CRM') . ' → ' . ($op['section'] ?? 'CRM')
                 . ' (ядро сбросит права типа в ролях — их задают роли этого плана)',
             'role.set' => ($op['create'] ? '+' : '~') . (isset($op['section']) ? " роль места {$op['section']}" : ' роль CRM')

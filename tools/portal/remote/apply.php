@@ -178,6 +178,9 @@ function portal_apply_op(array $op, int $adminId): true|string
         case 'section.update':
             return portal_section_set($op);
 
+        case 'section.order':
+            return portal_section_order($op);
+
         case 'type.section':
             // Перенос типа: ядро сбрасывает его права в ролях — роли идут следующими операциями плана
             $type = portal_type($op['process']);
@@ -354,13 +357,6 @@ function portal_card_set(array $op, int $adminId): true|string
     return true;
 }
 
-/** Цифровое рабочее место по коду раздела (адрес /page/<код>/). */
-function portal_section_row(string $code): ?array
-{
-    return \Bitrix\Crm\AutomatedSolution\Entity\AutomatedSolutionTable::getList(['filter' => ['=CODE' => $code],
-        'select' => ['ID', 'TITLE', 'CODE', 'INTRANET_CUSTOM_SECTION_ID']])->fetch() ?: null;
-}
-
 /**
  * Создать или переименовать рабочее место. Ядро выводит код раздела из названия (и пересоздаёт его при
  * переименовании) — код возвращается по спецификации: в разделе интранета и в рабочем месте CRM.
@@ -403,6 +399,27 @@ function portal_section_set(array $op): true|string
     }
     \Bitrix\Crm\Integration\IntranetManager::clearLeftMenuCache();
     \Bitrix\Crm\Service\Container::getInstance()->getRouter()->reInit();
+    return true;
+}
+
+/** Порядок вкладок места: страницам типов спецификации SORT 100, 200…; прочие страницы не трогаются. */
+function portal_section_order(array $op): true|string
+{
+    $row = portal_section_row($op['code']) ?? portal_fail("нет цифрового рабочего места {$op['code']}");
+    $sortByEntityType = [];
+    foreach ($op['types'] as $i => $code) {
+        $sortByEntityType[portal_type($code)->getEntityTypeId()] = ($i + 1) * 100;
+    }
+    foreach (portal_section_pages((int) $row['INTRANET_CUSTOM_SECTION_ID']) as $page) {
+        $sort = $sortByEntityType[$page['entity_type_id']] ?? null;
+        if ($sort !== null && $sort !== $page['sort']) {
+            $result = \Bitrix\Intranet\CustomSection\Entity\CustomSectionPageTable::update($page['id'], ['SORT' => $sort]);
+            if (!$result->isSuccess()) {
+                return "рабочее место {$op['code']}: порядок вкладок: " . portal_errors($result);
+            }
+        }
+    }
+    \Bitrix\Crm\Integration\IntranetManager::clearLeftMenuCache();
     return true;
 }
 

@@ -455,7 +455,7 @@ final class Spec
                 $seen[$type] = $code;
                 $list[] = $type;
             }
-            sort($list);
+            // порядок types — порядок вкладок места (SORT страниц): первая открывается по умолчанию
             $out[$code] = ['title' => $this->text($section['title'] ?? null, "{$path}.title"), 'types' => $list];
         }
         return $out;

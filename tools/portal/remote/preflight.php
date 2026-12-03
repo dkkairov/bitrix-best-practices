@@ -67,7 +67,14 @@ $local = $_SERVER['DOCUMENT_ROOT'] . '/local';
 $report['existing']['local'] = is_dir($local) ? array_values(array_diff(scandir($local) ?: [], ['.', '..'])) : null;
 $report['existing']['local_modules'] = is_dir("{$local}/modules")
     ? array_values(array_diff(scandir("{$local}/modules") ?: [], ['.', '..'])) : [];
-$report['existing']['local_is_git'] = is_dir("{$local}/.git");
+// /local бывает ссылкой на папку внутри клона (…/repo/local) — .git ищем вверх от реального пути
+$report['existing']['local_is_git'] = false;
+for ($dir = realpath($local) ?: $local; $dir !== dirname($dir); $dir = dirname($dir)) {
+    if (file_exists("{$dir}/.git")) {
+        $report['existing']['local_is_git'] = true;
+        break;
+    }
+}
 
 // 6. Агенты: d16.rates и напоминания БП работают агентами — на cron надёжнее, чем на хитах
 $report['agents'] = [

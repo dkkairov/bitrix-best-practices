@@ -89,7 +89,8 @@ final class Spec
             $out['currencies'] = $this->currencies($raw['currencies']);
         }
         $out['groups'] = [];
-        foreach ($this->codeMap($raw['groups'] ?? [], 'groups') as $code => $group) {
+        // код группы — STRING_ID; у групп мастера установки он в смешанном регистре (EMPLOYEES_s1)
+        foreach ($this->codeMap($raw['groups'] ?? [], 'groups', PortalModel::GROUP_REF_PATTERN) as $code => $group) {
             $out['groups'][$code] = $this->group($group, "groups.{$code}");
         }
         $out['smart_processes'] = [];

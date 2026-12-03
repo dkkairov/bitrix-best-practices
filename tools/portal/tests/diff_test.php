@@ -199,6 +199,15 @@ test('План: группа — переименование и замечан�
     assertTrue(str_contains(implode("\n", $diff['notes']), 'группа TEST_APPROVERS пуста'), 'пустая группа');
 });
 
+test('План: системная группа мастера установки (код с _s1) — переименование без префикса компании', function () {
+    $spec = specFromYaml("groups:\n  EMPLOYEES_s1:\n    name: Сотрудники\n    description: Все сотрудники компании.\n");
+    $portal = emptyPortal();
+    $portal['groups']['EMPLOYEES_s1'] = ['name' => 'Компания: Сотрудники', 'description' => 'Все сотрудники компании.', 'members' => 3];
+    $diff = Diff::compute($spec, $portal);
+    assertSame(['group.update::EMPLOYEES_s1'], opNames($diff['ops']));
+    assertSame('Компания: Сотрудники', $diff['ops'][0]['was']['name']);
+});
+
 test('Валюта: формат классификатора «#VALUE#» → хранимый «#»', function () {
     assertSame('# тенге', PortalModel::currencyFormat('#VALUE# тенге'));
     assertSame('&#165;#', PortalModel::currencyFormat('&#165;#VALUE#'));

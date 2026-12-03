@@ -67,6 +67,7 @@ currencies:                       # штатный модуль currency
   list: [KZT, USD, EUR]           # недостающие создаются из классификатора модуля, курс 1:1
 groups:                           # группы пользователей по символьному коду (STRING_ID)
   D16_TREASURER: {name: Казначей, description: Оплата реестров}
+  EMPLOYEES_s1: {name: Сотрудники, description: …}   # группы мастера установки — тот же STRING_ID; только имя и описание
 smart_processes:                  # по символьному коду типа (CODE)
   D16_PAYMENTS:
     title: Платежи
@@ -87,7 +88,7 @@ sections:                         # цифровые рабочие места: 
   finansy: {title: Финансы, types: [D16_PAYMENTS]}   # нет раздела sections — места не трогаются
 crm_roles:                        # роли по символьному коду (CODE)
   D16_TREASURER:
-    name: Казначей (D16)
+    name: Казначей              # видимые названия — без вендора и названия компании клиента
     members: [group:D16_TREASURER]
     permissions:
       D16_PAYMENTS:

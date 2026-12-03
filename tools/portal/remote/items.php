@@ -1,7 +1,8 @@
 <?php
 // Элементы смарт-процесса по кодам полей (команда items): чтение или запись.
 // Вход: process, fields (коды: TITLE и свои поля), mode = read | write, ops (для write: create/update).
-// Значения: строка; boolean — true/false; enumeration — код значения (XML_ID).
+// Значения: строка; boolean — true/false; enumeration — код значения (XML_ID); crm (привязка к одному типу,
+// links: код поля → код связанного смарт-процесса) — название элемента, ID ищется по нему.
 
 $process = (string) portal_input('process', '');
 $factory = portal_factory($process);
@@ -25,6 +26,17 @@ foreach ((array) portal_input('fields', []) as $code) {
             $info['byId'][(int) $enum['ID']] = (string) $enum['XML_ID'];
         }
     }
+    if ($info['type'] === 'crm') {
+        $linked = (string) (portal_input('links', [])[$code] ?? portal_fail("{$process}.{$code}: не указан связанный тип"));
+        $info['link'] = $linked;
+        $info['titleById'] = [];
+        $info['idsByTitle'] = [];
+        foreach (portal_factory($linked)->getItems(['select' => ['ID', 'TITLE'], 'order' => ['ID' => 'ASC']]) as $linkedItem) {
+            $title = (string) $linkedItem->getTitle();
+            $info['titleById'][$linkedItem->getId()] = $title;
+            $info['idsByTitle'][mb_strtolower($title, 'UTF-8')][] = $linkedItem->getId();
+        }
+    }
     $meta[$code] = $info;
 }
 
@@ -35,6 +47,8 @@ $read = function (\Bitrix\Crm\Item $item) use ($meta): array {
         $row[$code] = match ($info['type']) {
             'boolean' => (bool) $value,
             'enumeration' => $info['byId'][(int) $value] ?? null,
+            // одно значение: «5» или «T412_5» — ID в конце
+            'crm' => preg_match('/(\d+)$/', (string) $value, $m) ? ($info['titleById'][(int) $m[1]] ?? "#{$m[1]}") : '',
             default => $value === null ? '' : (string) $value,
         };
     }
@@ -47,6 +61,8 @@ $write = function (\Bitrix\Crm\Item $item, array $values) use ($meta, $process):
         $item->set($info['name'], match ($info['type']) {
             'boolean' => $value ? 1 : 0,
             'enumeration' => $info['byCode'][$value] ?? portal_fail("{$process}.{$code}: нет значения списка {$value}"),
+            'crm' => $value === '' ? null : (count($ids = $info['idsByTitle'][mb_strtolower($value, 'UTF-8')] ?? []) === 1
+                ? $ids[0] : portal_fail("{$process}.{$code}: «{$value}» в {$info['link']} — элементов " . count($ids))),
             default => $value,
         });
     }
@@ -57,7 +73,17 @@ if (portal_input('mode', 'read') === 'read') {
     foreach ($factory->getItems(['select' => array_merge(['ID'], array_column($meta, 'name')), 'order' => ['ID' => 'ASC']]) as $item) {
         $rows[] = $read($item);
     }
-    portal_out(['items' => $rows]);
+    $links = [];
+    foreach ($meta as $code => $info) {
+        if ($info['type'] === 'crm') {
+            $titles = [];
+            foreach ($info['titleById'] as $title) {
+                $titles[mb_strtolower($title, 'UTF-8')][] = $title;
+            }
+            $links[$code] = ['process' => $info['link'], 'titles' => $titles];
+        }
+    }
+    portal_out(['items' => $rows, 'links' => $links]);
     return;
 }
 

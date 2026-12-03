@@ -10,8 +10,8 @@ declare(strict_types=1);
  */
 final class Items
 {
-    /** Типы своих полей, которые понимает импорт. */
-    public const TYPES = ['string', 'integer', 'double', 'boolean', 'enumeration'];
+    /** Типы своих полей, которые понимает импорт; crm — привязка к одному типу, в CSV название элемента. */
+    public const TYPES = ['string', 'integer', 'double', 'boolean', 'enumeration', 'crm'];
 
     /** @return array<int, array<string, string>> строки CSV по заголовку; UTF-8, BOM допускается */
     public static function readCsv(string $file): array
@@ -58,6 +58,9 @@ final class Items
             } elseif ($column !== 'TITLE' && !in_array($type['fields'][$column]['type'], self::TYPES, true)) {
                 $errors[] = "столбец {$column}: тип {$type['fields'][$column]['type']} импорт не понимает; допустимы "
                     . implode(', ', self::TYPES);
+            } elseif ($column !== 'TITLE' && $type['fields'][$column]['type'] === 'crm' && count($type['fields'][$column]['link'] ?? []) !== 1) {
+                $errors[] = "столбец {$column}: импорт понимает привязку к одному типу (link), а здесь "
+                    . implode(', ', $type['fields'][$column]['link'] ?? []);
             }
         }
         foreach ($key as $column) {
@@ -98,13 +101,32 @@ final class Items
 
     /**
      * @param array<int, array<string, mixed>> $want из normalize
-     * @param array<int, array<string, mixed>> $live с портала: id и те же столбцы
+     * @param array<int, array<string, mixed>> $live с портала: id и те же столбцы (привязка — название элемента)
+     * @param array<string, array{process: string, titles: array<string, string[]>}> $links поле-привязка → связанный
+     *        тип и названия его элементов (в нижнем регистре → как на портале)
      * @return array{ops: array, errors: string[], notes: string[], same: int}
      */
-    public static function plan(array $want, array $live, array $key, bool $update): array
+    public static function plan(array $want, array $live, array $key, bool $update, array $links = []): array
     {
         $errors = [];
         $notes = [];
+        // привязка — по названию: ровно один элемент связанного типа; значение — как на портале
+        foreach ($want as $n => $item) {
+            foreach ($links as $column => $link) {
+                $title = (string) ($item[$column] ?? '');
+                if ($title === '') {
+                    continue;
+                }
+                $found = $link['titles'][mb_strtolower($title, 'UTF-8')] ?? [];
+                if (count($found) === 1) {
+                    $want[$n][$column] = $found[0];
+                } else {
+                    $errors[] = "строка " . ($n + 2) . ", {$column}: «{$title}» — " . ($found
+                        ? "в {$link['process']} " . count($found) . ' элемента с таким названием'
+                        : "нет в {$link['process']} (сначала импортируйте его элементы)");
+                }
+            }
+        }
         $byKey = [];
         foreach ($live as $item) {
             $id = self::keyOf($item, $key);

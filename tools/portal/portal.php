@@ -242,8 +242,17 @@ function cmd_items(array $args, array $opts): int
     $fields = array_keys($want[0] ?? ['TITLE' => '']);
     $transport = transport($opts, $file);
     echo 'Портал: ' . $transport->describe() . PHP_EOL;
-    $read = fn () => $transport->run('items', ['process' => $process, 'fields' => $fields, 'mode' => 'read'])['items'];
-    $plan = Items::plan($want, $read(), $key, isset($opts['update']));
+    // поле-привязка: связанный тип — из спецификации (импорт понимает привязку к одному типу)
+    $links = [];
+    foreach ($fields as $code) {
+        if (($type['fields'][$code]['type'] ?? '') === 'crm') {
+            $links[$code] = $type['fields'][$code]['link'][0];
+        }
+    }
+    $input = ['process' => $process, 'fields' => $fields, 'links' => $links];
+    $read = fn () => $transport->run('items', $input + ['mode' => 'read']);
+    $live = $read();
+    $plan = Items::plan($want, $live['items'], $key, isset($opts['update']), $live['links'] ?? []);
     $fingerprint = Diff::fingerprint($plan['ops']);
     $creates = count(array_filter($plan['ops'], fn ($o) => $o['op'] === 'create'));
     printf("%s: в файле %d, уже есть без отличий %d; создать %d, обновить %d (отпечаток %s)\n", $process, count($want),
@@ -273,13 +282,14 @@ function cmd_items(array $args, array $opts): int
             . "После «да» человека: items … --confirm={$fingerprint}" . PHP_EOL;
         return is_string($confirm) ? 1 : 2;
     }
-    $result = $transport->run('items', ['process' => $process, 'fields' => $fields, 'mode' => 'write', 'ops' => $plan['ops']]);
+    $result = $transport->run('items', $input + ['mode' => 'write', 'ops' => $plan['ops']]);
     echo "Записано: {$result['done']}" . PHP_EOL;
     if (isset($result['failed'])) {
         echo "  ✗ строка плана {$result['failed']['index']}: {$result['failed']['message']}" . PHP_EOL;
         return 1;
     }
-    $after = Items::plan($want, $read(), $key, isset($opts['update']));
+    $live = $read();
+    $after = Items::plan($want, $live['items'], $key, isset($opts['update']), $live['links'] ?? []);
     if ($after['ops'] || $after['errors']) {
         echo 'Проверка: остались расхождения — создать/обновить ' . count($after['ops']) . PHP_EOL;
         return 1;

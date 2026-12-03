@@ -75,3 +75,34 @@ test('Импорт: после записи — сброс отложенног�
         assertSame('portal_flush_search_index();', $before, 'перед каждым portal_out записи — сброс индекса');
     }
 });
+
+/** Справочник со ссылкой на справочник категорий (поле crm на один тип). */
+function linkedArticleType(array $link = ['TEST_CATEGORIES']): array
+{
+    return ['fields' => ['CATEGORY_REF' => ['label' => 'Категория', 'type' => 'crm', 'required' => false, 'multiple' => false,
+        'link' => $link, 'settings' => []]]];
+}
+
+test('Импорт: поле-привязка — значение по названию элемента одного связанного типа', function () {
+    $items = Items::normalize([['TITLE' => 'Аренда', 'CATEGORY_REF' => ' Офис ']], linkedArticleType(), ['TITLE'], 'T');
+    assertSame(['TITLE' => 'Аренда', 'CATEGORY_REF' => 'Офис'], $items[0]);
+    assertThrows(fn () => Items::normalize([['TITLE' => 'x', 'CATEGORY_REF' => 'Офис']],
+        linkedArticleType(['TEST_CATEGORIES', 'TEST_PROJECTS']), ['TITLE'], 'T'), 'привязку к одному типу');
+});
+
+test('Импорт: поле-привязка — название ищется в связанном типе; нет или два одинаковых — ошибка', function () {
+    $links = ['CATEGORY_REF' => ['process' => 'TEST_CATEGORIES', 'titles' => ['офис' => ['Офис'], 'связь' => ['Связь', 'СВЯЗЬ']]]];
+    $want = Items::normalize([['TITLE' => 'Аренда', 'CATEGORY_REF' => 'офис'], ['TITLE' => 'Без', 'CATEGORY_REF' => '']],
+        linkedArticleType(), ['TITLE'], 'T');
+    $live = [['id' => 1, 'TITLE' => 'Аренда', 'CATEGORY_REF' => ''], ['id' => 2, 'TITLE' => 'Без', 'CATEGORY_REF' => '']];
+    $plan = Items::plan($want, $live, ['TITLE'], true, $links);
+    assertSame([], $plan['errors']);
+    assertSame([['op' => 'update', 'id' => 1, 'values' => ['CATEGORY_REF' => 'Офис']]], $plan['ops'], 'название — как на портале');
+    $live[0]['CATEGORY_REF'] = 'Офис';
+    assertSame([], Items::plan($want, $live, ['TITLE'], true, $links)['ops'], 'повторно — изменений нет');
+    $bad = Items::normalize([['TITLE' => 'А', 'CATEGORY_REF' => 'Связь'], ['TITLE' => 'Б', 'CATEGORY_REF' => 'Нет такой']],
+        linkedArticleType(), ['TITLE'], 'T');
+    $errors = implode("\n", Items::plan($bad, [], ['TITLE'], true, $links)['errors']);
+    assertTrue(str_contains($errors, '«Связь» — в TEST_CATEGORIES 2 элемента'), $errors);
+    assertTrue(str_contains($errors, '«Нет такой» — нет в TEST_CATEGORIES'), $errors);
+});

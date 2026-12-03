@@ -67,7 +67,22 @@ function specFromYaml(string $yaml): array
 function portalFromSpec(array $spec): array
 {
     $state = ['currencies' => $spec['currencies'] ?? ['base' => null, 'list' => []], 'groups' => [], 'smart_processes' => [],
-        'crm_roles' => $spec['crm_roles'], 'modules' => [], 'unmanaged' => []];
+        'sections' => [], 'crm_roles' => [], 'section_roles' => [], 'modules' => [], 'unmanaged' => []];
+    // права типа — в роли его места: CRM или рабочего места с тем же кодом роли
+    $placement = PortalModel::placement($spec, []);
+    foreach ($spec['sections'] ?? [] as $code => $section) {
+        $state['sections'][$code] = $section + ['id' => count($state['sections']) + 1];
+    }
+    foreach ($spec['crm_roles'] as $code => $role) {
+        $state['crm_roles'][$code] = $role;
+        foreach ($role['permissions'] as $entity => $perms) {
+            if (($section = $placement[$entity] ?? null) !== null) {
+                unset($state['crm_roles'][$code]['permissions'][$entity]);
+                $state['section_roles'][$section][$code] ??= ['name' => $role['name'], 'members' => $role['members'], 'permissions' => []];
+                $state['section_roles'][$section][$code]['permissions'][$entity] = $perms;
+            }
+        }
+    }
     foreach ($spec['groups'] as $code => $group) {
         $state['groups'][$code] = $group + ['members' => 1];
     }
@@ -82,7 +97,7 @@ function portalFromSpec(array $spec): array
         }
         $state['smart_processes'][$code] = ['title' => $type['title'], 'features' => $type['features'],
             'stages' => $stages, 'fields' => $fields, 'card' => $type['card'],
-            'required_system' => $type['required_system'] ?? []];
+            'required_system' => $type['required_system'] ?? [], 'section' => $placement[$code] ?? null];
     }
     foreach ($spec['modules'] as $module => $options) {
         $state['modules'][$module] = ['installed' => true, 'options' => $options];

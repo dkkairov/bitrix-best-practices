@@ -11,7 +11,7 @@ declare(strict_types=1);
 
 final class Spec
 {
-    private const TOP_KEYS = ['version', 'currencies', 'groups', 'smart_processes', 'crm_roles', 'modules', 'bizproc'];
+    private const TOP_KEYS = ['version', 'currencies', 'groups', 'smart_processes', 'sections', 'crm_roles', 'modules', 'bizproc'];
 
     /** @var string[] */
     private array $errors = [];
@@ -96,6 +96,8 @@ final class Spec
         foreach ($this->codeMap($raw['smart_processes'] ?? [], 'smart_processes') as $code => $type) {
             $out['smart_processes'][$code] = $this->type($type, "smart_processes.{$code}");
         }
+        // null — места типов не задаются (как на портале); {} — все типы спецификации в CRM
+        $out['sections'] = array_key_exists('sections', $raw) ? $this->sections($raw['sections'], $out['smart_processes']) : null;
         $out['crm_roles'] = [];
         foreach ($this->codeMap($raw['crm_roles'] ?? [], 'crm_roles') as $code => $role) {
             $out['crm_roles'][$code] = $this->role($role, "crm_roles.{$code}", $out['smart_processes']);
@@ -426,6 +428,38 @@ final class Spec
         return $out;
     }
 
+    /** Цифровые рабочие места: код раздела (адрес /page/<код>/) → {title, types}; тип — не больше чем в одном. */
+    private function sections(mixed $raw, array $types): array
+    {
+        $out = [];
+        $seen = [];
+        foreach ($this->codeMap($raw, 'sections', PortalModel::SECTION_CODE_PATTERN) as $code => $section) {
+            $path = "sections.{$code}";
+            if (!is_array($section) || array_is_list($section)) {
+                $this->error($path, 'ожидается объект {title, types}');
+                continue;
+            }
+            $this->unknownKeys($section, ['title', 'types'], $path);
+            $list = [];
+            foreach ((array) ($section['types'] ?? []) as $i => $type) {
+                if (!is_string($type) || !isset($types[$type])) {
+                    $this->error("{$path}.types[{$i}]", 'нет такого смарт-процесса в спецификации: '
+                        . json_encode($type, JSON_UNESCAPED_UNICODE));
+                    continue;
+                }
+                if (isset($seen[$type])) {
+                    $this->error("{$path}.types[{$i}]", "{$type} уже в рабочем месте {$seen[$type]} — тип живёт в одном месте");
+                    continue;
+                }
+                $seen[$type] = $code;
+                $list[] = $type;
+            }
+            sort($list);
+            $out[$code] = ['title' => $this->text($section['title'] ?? null, "{$path}.title"), 'types' => $list];
+        }
+        return $out;
+    }
+
     private function role(mixed $raw, string $path, array $types): array
     {
         if (!is_array($raw)) {
@@ -689,6 +723,9 @@ final class Spec
                 unset($doc['smart_processes'][$code]['fields']);
             }
         }
+        if (($canonical['sections'] ?? null) !== null) {
+            $doc['sections'] = $canonical['sections'];
+        }
         foreach ($canonical['crm_roles'] ?? [] as $code => $role) {
             $permissions = [];
             foreach ($role['permissions'] as $entity => $perms) {
@@ -723,7 +760,26 @@ final class Spec
             if (!isset($only['currencies'])) {
                 unset($state['currencies']);
             }
+            $state['sections'] = ($only['sections'] ?? null) === null ? null
+                : array_intersect_key($state['sections'] ?? [], $only['sections']);
+            foreach ($state['section_roles'] ?? [] as $section => $roles) {
+                $state['section_roles'][$section] = array_intersect_key($roles, $only['crm_roles']);
+            }
         }
+        // места типов: только типы снимка; роли рабочих мест — права той же роли спецификации
+        foreach ($state['sections'] ?? [] as $section => $info) {
+            $state['sections'][$section] = ['title' => $info['title'],
+                'types' => array_values(array_intersect($info['types'], array_keys($state['smart_processes'])))];
+        }
+        foreach ($state['section_roles'] ?? [] as $roles) {
+            foreach ($roles as $code => $role) {
+                $state['crm_roles'][$code] ??= ['name' => $role['name'], 'members' => $role['members'], 'permissions' => []];
+                $state['crm_roles'][$code]['permissions'] += $role['permissions'];
+                ksort($state['crm_roles'][$code]['permissions']);
+            }
+        }
+        ksort($state['crm_roles']);
+        unset($state['section_roles']);
         unset($state['currencies']['formats']);   // форматы сумм — служебное: plan чинит «#VALUE#»
         // шаблоны и роботы выгружает Bizproc::pull (нужен разбор tools/bpt), служебные ID — не в документ
         unset($state['bizproc']);
@@ -731,7 +787,7 @@ final class Spec
             unset($state['groups'][$code]['members'], $state['groups'][$code]['id']);
         }
         foreach ($state['smart_processes'] as $code => $type) {
-            unset($state['smart_processes'][$code]['ids']);
+            unset($state['smart_processes'][$code]['ids'], $state['smart_processes'][$code]['section']);
             foreach ($type['stages'] ?? [] as $i => $stage) {
                 unset($state['smart_processes'][$code]['stages'][$i]['items']);
             }

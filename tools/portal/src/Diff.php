@@ -25,6 +25,9 @@ final class Diff
     private array $errors = [];
     private array $notes = [];
 
+    /** @var array<string, string> рабочее место, переименованное в интерфейсе: код на портале → код спецификации */
+    private array $renamed = [];
+
     /** @return array{ops: array, errors: string[], notes: string[]} */
     public static function compute(array $desired, array $actual): array
     {
@@ -70,8 +73,11 @@ final class Diff
             }
         }
         array_push($this->ops, ...$cards);
+        // Места типов — до ролей: перенос типа в рабочее место сбрасывает его права в ролях CRM
+        $this->sections($desired, $actual);
+        $placement = PortalModel::placement($desired, $actual);
         foreach ($desired['crm_roles'] as $code => $role) {
-            $this->role($code, $role, $actual['crm_roles'][$code] ?? null, $desired, $actual);
+            $this->role($code, $role, $desired, $actual, $placement);
         }
         foreach ($desired['modules'] as $module => $options) {
             $this->module($module, $options, $actual['modules'][$module] ?? null, $actual);
@@ -253,7 +259,52 @@ final class Diff
         return $field;
     }
 
-    private function role(string $code, array $want, ?array $have, array $desired, array $actual): void
+    /**
+     * Цифровые рабочие места спецификации и места её типов. Место, переименованное в интерфейсе (ядро при
+     * этом сменило код), узнаётся по его типам: код и название возвращаются по спецификации.
+     */
+    private function sections(array $desired, array $actual): void
+    {
+        $want = $desired['sections'] ?? null;
+        if ($want === null) {
+            return;
+        }
+        $have = $actual['sections'] ?? [];
+        foreach ($want as $code => $section) {
+            $live = $have[$code] ?? null;
+            $find = $code;
+            if ($live === null) {
+                foreach ($have as $otherCode => $other) {
+                    if (!isset($want[$otherCode]) && !isset($this->renamed[$otherCode])
+                        && array_intersect($section['types'], $other['types'])) {
+                        [$live, $find] = [$other, (string) $otherCode];
+                        $this->renamed[$find] = $code;
+                        break;
+                    }
+                }
+            }
+            if ($live === null) {
+                $this->ops[] = ['op' => 'section.create', 'code' => $code, 'title' => $section['title']];
+            } elseif ($find !== $code || $live['title'] !== $section['title']) {
+                $this->ops[] = ['op' => 'section.update', 'code' => $code, 'find' => $find, 'title' => $section['title'],
+                    'was' => ['code' => $find, 'title' => $live['title']]];
+            }
+        }
+        $placement = PortalModel::placement($desired, $actual);
+        foreach (array_keys($desired['smart_processes']) as $type) {
+            $from = $actual['smart_processes'][$type]['section'] ?? null;
+            $from = $from === null ? null : ($this->renamed[$from] ?? $from);
+            if ($placement[$type] !== $from) {
+                $this->ops[] = ['op' => 'type.section', 'process' => $type, 'section' => $placement[$type], 'was' => $from];
+            }
+        }
+    }
+
+    /**
+     * Роль спецификации — одна, а на портале права типа живут в роли того места, где тип: роль CRM
+     * (GROUP_CODE пуст) и роль рабочего места с тем же кодом. Права делятся по местам типов.
+     */
+    private function role(string $code, array $want, array $desired, array $actual, array $placement): void
     {
         foreach ($want['members'] as $member) {
             $group = substr($member, strlen('group:'));
@@ -263,8 +314,10 @@ final class Diff
         }
         // Сущность, которая уже встречается в правах ролей портала (EVENT, CCA, CONTACT_C1…), тоже известна
         $portalEntities = [];
-        foreach ($actual['crm_roles'] ?? [] as $role) {
-            $portalEntities += $role['permissions'];
+        foreach (array_merge([$actual['crm_roles'] ?? []], array_values($actual['section_roles'] ?? [])) as $roles) {
+            foreach ($roles as $role) {
+                $portalEntities += $role['permissions'];
+            }
         }
         foreach (array_keys($want['permissions']) as $entity) {
             if (!isset($desired['smart_processes'][$entity]) && !isset($actual['smart_processes'][$entity])
@@ -273,16 +326,38 @@ final class Diff
                     . implode(', ', self::RAW_PERMISSION_ENTITIES);
             }
         }
-        if ($have !== null && $have['name'] === $want['name'] && $have['members'] === $want['members']
-            && $have['permissions'] === $want['permissions']) {
-            return;
+        // '' — роль CRM; права в роли места, где тип сейчас не живёт, снимаются (роль остаётся с составом)
+        $parts = ['' => []];
+        foreach ($want['permissions'] as $entity => $perms) {
+            $parts[$placement[$entity] ?? ''][$entity] = $perms;
         }
-        $this->ops[] = ['op' => 'role.set', 'code' => $code, 'create' => $have === null] + $want
-            + ['changes' => $have === null ? [] : array_keys(array_filter([
-                'name' => $have['name'] !== $want['name'],
-                'members' => $have['members'] !== $want['members'],
-                'permissions' => $have['permissions'] !== $want['permissions'],
-            ]))];
+        foreach ($actual['section_roles'] ?? [] as $section => $roles) {
+            if (isset($roles[$code])) {
+                $parts[$this->renamed[$section] ?? $section] ??= [];
+            }
+        }
+        $liveSection = array_flip($this->renamed);
+        foreach ($parts as $section => $permissions) {
+            $section = (string) $section;
+            $have = $section === '' ? ($actual['crm_roles'][$code] ?? null)
+                : ($actual['section_roles'][$liveSection[$section] ?? $section][$code] ?? null);
+            // роль CRM без прав не заводим, если все права роли — в рабочих местах
+            if ($have === null && !$permissions && ($section !== '' || $want['permissions'])) {
+                continue;
+            }
+            $role = ['name' => $want['name'], 'members' => $want['members'], 'permissions' => $permissions];
+            if ($have !== null && $have['name'] === $role['name'] && $have['members'] === $role['members']
+                && $have['permissions'] === $role['permissions']) {
+                continue;
+            }
+            $this->ops[] = ['op' => 'role.set', 'code' => $code, 'create' => $have === null] + $role
+                + ($section === '' ? [] : ['section' => $section])
+                + ['changes' => $have === null ? [] : array_keys(array_filter([
+                    'name' => $have['name'] !== $role['name'],
+                    'members' => $have['members'] !== $role['members'],
+                    'permissions' => $have['permissions'] !== $role['permissions'],
+                ]))];
+        }
     }
 
     private function module(string $module, array $options, ?array $have, array $actual): void
@@ -340,7 +415,14 @@ final class Diff
                     . ($b['hidden_when_empty'] ? ', пустые скрыты: ' . implode(', ', $b['hidden_when_empty']) : '') . ')',
                 $op['blocks']))
                 . '; личные настройки карточки у сотрудников сбрасываются',
-            'role.set' => ($op['create'] ? '+' : '~') . " роль CRM {$op['code']} «{$op['name']}»"
+            'section.create' => "+ цифровое рабочее место {$op['code']} «{$op['title']}»",
+            'section.update' => "~ цифровое рабочее место {$op['code']}: "
+                . ($op['find'] !== $op['code'] ? "код {$op['find']} → {$op['code']}, " : '')
+                . "«{$was['title']}» → «{$op['title']}»",
+            'type.section' => "~ {$op['process']}: место " . ($op['was'] ?? 'CRM') . ' → ' . ($op['section'] ?? 'CRM')
+                . ' (ядро сбросит права типа в ролях — их задают роли этого плана)',
+            'role.set' => ($op['create'] ? '+' : '~') . (isset($op['section']) ? " роль места {$op['section']}" : ' роль CRM')
+                . " {$op['code']} «{$op['name']}»"
                 . ($op['create'] ? '' : ': ' . implode(', ', $op['changes'])) . ' — участники: '
                 . ($op['members'] ? implode(', ', $op['members']) : 'нет'),
             'option.set' => "~ {$op['module']}: {$op['name']} = " . self::short($op['value'])

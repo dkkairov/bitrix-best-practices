@@ -3,7 +3,8 @@
 // Вход: modules — список модулей d16.* для опций (null — все установленные d16.*).
 // Сверх спецификации: items у стадий, members у групп, settings у полей, unmanaged — что CLI не видит.
 
-$state = ['groups' => [], 'smart_processes' => [], 'crm_roles' => [], 'modules' => [], 'unmanaged' => []];
+$state = ['groups' => [], 'smart_processes' => [], 'sections' => [], 'crm_roles' => [], 'section_roles' => [], 'modules' => [],
+    'unmanaged' => []];
 
 // 1. Валюты
 $state['currencies'] = [
@@ -25,7 +26,13 @@ foreach (portal_groups() as $code => $group) {
 }
 ksort($state['groups']);
 
-// 3. Смарт-процессы
+// 3. Цифровые рабочие места (код раздела → название, типы) и смарт-процессы
+$sectionById = [];
+foreach (\Bitrix\Crm\Service\Container::getInstance()->getAutomatedSolutionManager()->getExistingAutomatedSolutions() as $solution) {
+    $sectionById[(int) $solution['ID']] = (string) $solution['CODE'];
+    $state['sections'][(string) $solution['CODE']] = ['title' => (string) $solution['TITLE'], 'types' => [],
+        'id' => (int) $solution['ID']];
+}
 $types = portal_types();
 $typeClass = \Bitrix\Crm\Service\Container::getInstance()->getDynamicTypeDataClass();
 foreach ($typeClass::getList(['select' => ['ID', 'TITLE', 'CODE']])->fetchAll() as $row) {
@@ -156,15 +163,26 @@ foreach ($types as $code => $type) {
     }
     sort($requiredSystem);
 
+    $section = $sectionById[(int) $type->getCustomSectionId()] ?? null;
+    if ($section !== null) {
+        $state['sections'][$section]['types'][] = $code;
+    }
+
     $state['smart_processes'][$code] = ['title' => (string) $type->getTitle(), 'features' => $features,
         'stages' => $stages, 'fields' => $fields, 'card' => $card, 'required_system' => $requiredSystem,
+        'section' => $section,
         // служебное: ID для снимка сборщика шаблонов (src/Bizproc.php), в спецификацию не выгружается
         'ids' => ['entity_type_id' => (int) $type->getEntityTypeId(), 'type_id' => (int) $type->getId(),
             'stage_prefix' => $category ? portal_stage_prefix($factory, $category->getId()) : '']];
 }
 ksort($state['smart_processes']);
+foreach ($state['sections'] as $section => $info) {
+    sort($state['sections'][$section]['types']);
+}
+ksort($state['sections']);
 
-// 4. Роли CRM с символьным кодом: участники и права
+// 4. Роли с символьным кодом: CRM (GROUP_CODE пуст) и рабочих мест (AUTOMATED_SOLUTION_<ID>); участники и права.
+// Роли других групп (формы, виджеты, список рабочих мест…) CLI не ведёт.
 $groupsById = [];
 foreach (portal_groups() as $code => $group) {
     $groupsById[$group['id']] = $code;
@@ -172,11 +190,21 @@ foreach (portal_groups() as $code => $group) {
 $entities = portal_permission_entities($types);
 $levels = array_flip(portal_levels());
 $known = array_merge(PortalModel::ATTR_PERMS, [PortalModel::TRANSITION]);
-$roles = \Bitrix\Crm\Security\Role\Model\RoleTable::getList(['select' => ['ID', 'NAME', 'CODE']])->fetchAll();
+$roles = \Bitrix\Crm\Security\Role\Model\RoleTable::getList(['select' => ['ID', 'NAME', 'CODE', 'GROUP_CODE']])->fetchAll();
 foreach ($roles as $role) {
     $code = (string) $role['CODE'];
     if ($code === '' || !preg_match(PortalModel::CODE_PATTERN, $code)) {
         continue;
+    }
+    $groupCode = (string) $role['GROUP_CODE'];
+    $section = null;
+    if ($groupCode !== '') {
+        $solutionId = str_starts_with($groupCode, PortalModel::SECTION_ROLE_GROUP_PREFIX)
+            ? (int) substr($groupCode, strlen(PortalModel::SECTION_ROLE_GROUP_PREFIX)) : 0;
+        $section = $sectionById[$solutionId] ?? null;
+        if ($section === null) {
+            continue;
+        }
     }
     $members = [];
     foreach (\Bitrix\Crm\Security\Role\Model\RoleRelationTable::getList(['filter' => ['=ROLE_ID' => $role['ID']],
@@ -221,12 +249,21 @@ foreach ($roles as $role) {
             $permissions[$key][$perm]['stages'][$toCode((string) $row['FIELD_VALUE'])] = $value;
         }
     }
+    $where = $section === null ? '' : " (место {$section})";
     if ($other) {
-        $state['unmanaged'][] = "роль {$code}: права " . implode(', ', array_keys($other)) . ' вне спецификации — apply их сохраняет';
+        $state['unmanaged'][] = "роль {$code}{$where}: права " . implode(', ', array_keys($other)) . ' вне спецификации — apply их сохраняет';
     }
-    $state['crm_roles'][$code] = ['name' => (string) $role['NAME'], 'members' => $members, 'permissions' => $permissions];
+    $entry = ['name' => (string) $role['NAME'], 'members' => $members, 'permissions' => $permissions];
+    if ($section === null) {
+        $state['crm_roles'][$code] = $entry;
+    } else {
+        $state['section_roles'][$section][$code] = $entry;
+    }
 }
 ksort($state['crm_roles']);
+foreach ($state['section_roles'] as $section => $sectionRoles) {
+    ksort($state['section_roles'][$section]);
+}
 
 // 5. Опции модулей d16.*
 $modules = portal_input('modules');

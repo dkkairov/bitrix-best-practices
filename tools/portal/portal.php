@@ -53,9 +53,10 @@ function cmd_check(array $args, array $opts): int
     if ($bp['errors']) {
         throw new PortalException('шаблоны и роботы с ошибками:', $bp['errors']);
     }
-    printf("Спецификация в порядке: смарт-процессов %d, групп %d, ролей %d, модулей %d%s, шаблонов БП %d, стадий с роботами %d\n",
+    printf("Спецификация в порядке: смарт-процессов %d, групп %d, ролей %d, модулей %d%s%s, шаблонов БП %d, стадий с роботами %d\n",
         count($spec['smart_processes']), count($spec['groups']), count($spec['crm_roles']), count($spec['modules']),
         isset($spec['currencies']) ? ', валют ' . count($spec['currencies']['list']) : '',
+        $spec['sections'] !== null ? ', рабочих мест ' . count($spec['sections']) : '',
         count($spec['bizproc']['templates']), array_sum(array_map('count', $spec['bizproc']['robots'])));
     return 0;
 }
@@ -269,6 +270,11 @@ function live_state(Transport $transport, ?array $modules, ?array $bizproc = nul
     $state = $transport->run('state', ['modules' => $modules, 'bizproc' => $bizproc]);
     foreach ($state['crm_roles'] as $code => $role) {
         $state['crm_roles'][$code]['permissions'] = Spec::canonicalPermissions($role['permissions']);
+    }
+    foreach ($state['section_roles'] ?? [] as $section => $roles) {
+        foreach ($roles as $code => $role) {
+            $state['section_roles'][$section][$code]['permissions'] = Spec::canonicalPermissions($role['permissions']);
+        }
     }
     return $state;
 }

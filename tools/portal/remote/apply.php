@@ -174,6 +174,24 @@ function portal_apply_op(array $op, int $adminId): true|string
             \Bitrix\Crm\Attribute\FieldAttributeManager::invalidateRuntimeCache($factory->getEntityTypeId(), $scope);
             return true;
 
+        case 'section.create':
+        case 'section.update':
+            return portal_section_set($op);
+
+        case 'type.section':
+            // Перенос типа: ядро сбрасывает его права в ролях — роли идут следующими операциями плана
+            $type = portal_type($op['process']);
+            $manager = \Bitrix\Crm\Service\Container::getInstance()->getAutomatedSolutionManager();
+            $current = (int) $type->getCustomSectionId();
+            if ($op['section'] === null) {
+                $result = $current > 0 ? $manager->unbindTypeFromAutomatedSolution($type, $current) : null;
+            } else {
+                $row = portal_section_row($op['section']) ?? portal_fail("нет цифрового рабочего места {$op['section']}");
+                $result = $manager->bindTypeToAutomatedSolution($type, (int) $row['ID']);
+            }
+            return $result === null || $result->isSuccess() ? true
+                : "{$op['process']}: рабочее место: " . portal_errors($result);
+
         case 'role.set':
             return portal_role_set($op);
 
@@ -336,6 +354,58 @@ function portal_card_set(array $op, int $adminId): true|string
     return true;
 }
 
+/** Цифровое рабочее место по коду раздела (адрес /page/<код>/). */
+function portal_section_row(string $code): ?array
+{
+    return \Bitrix\Crm\AutomatedSolution\Entity\AutomatedSolutionTable::getList(['filter' => ['=CODE' => $code],
+        'select' => ['ID', 'TITLE', 'CODE', 'INTRANET_CUSTOM_SECTION_ID']])->fetch() ?: null;
+}
+
+/**
+ * Создать или переименовать рабочее место. Ядро выводит код раздела из названия (и пересоздаёт его при
+ * переименовании) — код возвращается по спецификации: в разделе интранета и в рабочем месте CRM.
+ */
+function portal_section_set(array $op): true|string
+{
+    if (!\Bitrix\Main\Loader::includeModule('intranet')) {
+        return 'цифровые рабочие места: не подключается модуль intranet';
+    }
+    $manager = \Bitrix\Crm\Service\Container::getInstance()->getAutomatedSolutionManager();
+    $row = portal_section_row($op['find'] ?? $op['code']) ?? portal_section_row($op['code']);
+    if ($row === null) {
+        $result = $manager->addAutomatedSolution(['TITLE' => $op['title']]);
+        if (!$result->isSuccess()) {
+            return "рабочее место {$op['code']}: " . portal_errors($result);
+        }
+        $id = (int) ($result->getData()['fields']['ID'] ?? 0);
+        if ($id <= 0) {
+            return "рабочее место {$op['code']}: цифровые рабочие места недоступны на этом портале";
+        }
+    } else {
+        $id = (int) $row['ID'];
+        if ($row['TITLE'] !== $op['title']) {
+            $result = $manager->updateAutomatedSolution($id, ['TITLE' => $op['title']]);
+            if (!$result->isSuccess()) {
+                return "рабочее место {$op['code']}: " . portal_errors($result);
+            }
+        }
+    }
+    $row = \Bitrix\Crm\AutomatedSolution\Entity\AutomatedSolutionTable::getById($id)->fetch();
+    if ($row['CODE'] !== $op['code']) {
+        $result = \Bitrix\Intranet\CustomSection\Entity\CustomSectionTable::update((int) $row['INTRANET_CUSTOM_SECTION_ID'],
+            ['CODE' => $op['code']]);
+        if ($result->isSuccess()) {
+            $result = \Bitrix\Crm\AutomatedSolution\Entity\AutomatedSolutionTable::update($id, ['CODE' => $op['code']]);
+        }
+        if (!$result->isSuccess()) {
+            return "рабочее место {$op['code']}: код раздела: " . portal_errors($result);
+        }
+    }
+    \Bitrix\Crm\Integration\IntranetManager::clearLeftMenuCache();
+    \Bitrix\Crm\Service\Container::getInstance()->getRouter()->reInit();
+    return true;
+}
+
 function portal_role_set(array $op): true|string
 {
     $types = portal_types();
@@ -366,7 +436,16 @@ function portal_role_set(array $op): true|string
             }
         }
     }
-    $role = \Bitrix\Crm\Security\Role\Model\RoleTable::getList(['filter' => ['=CODE' => $op['code']], 'select' => ['ID']])->fetch();
+    // Роль CRM — GROUP_CODE пуст; роль рабочего места — AUTOMATED_SOLUTION_<ID>, код тот же
+    $groupCode = null;
+    if (isset($op['section'])) {
+        $section = portal_section_row($op['section']) ?? portal_fail("нет цифрового рабочего места {$op['section']}");
+        $groupCode = PortalModel::SECTION_ROLE_GROUP_PREFIX . $section['ID'];
+    }
+    $groupFilter = $groupCode === null ? ['LOGIC' => 'OR', ['=GROUP_CODE' => null], ['=GROUP_CODE' => '']]
+        : ['=GROUP_CODE' => $groupCode];
+    $role = \Bitrix\Crm\Security\Role\Model\RoleTable::getList(['filter' => ['=CODE' => $op['code'], $groupFilter],
+        'select' => ['ID']])->fetch();
     $crmRole = new \CCrmRole();
     if ($role) {
         $roleId = (int) $role['ID'];
@@ -380,7 +459,8 @@ function portal_role_set(array $op): true|string
             }
         }
     } else {
-        $fields = ['NAME' => $op['name'], 'CODE' => $op['code'], 'IS_SYSTEM' => 'N', 'PERMISSIONS' => []];
+        $fields = ['NAME' => $op['name'], 'CODE' => $op['code'], 'IS_SYSTEM' => 'N', 'PERMISSIONS' => []]
+            + ($groupCode === null ? [] : ['GROUP_CODE' => $groupCode]);
         $roleId = (int) $crmRole->Add($fields);
         if (!$roleId) {
             return "роль {$op['code']}: " . ($fields['RESULT_MESSAGE'] ?? $crmRole->LAST_ERROR);

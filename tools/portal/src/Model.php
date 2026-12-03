@@ -65,6 +65,40 @@ final class PortalModel
 
     public const FIELD_CODE_PATTERN = '/^[A-Z0-9][A-Z0-9_]{0,29}$/';
 
+    /**
+     * Код цифрового рабочего места — адрес раздела /page/<код>/ (intranet: CustomSection\Manager::VALID_CODE_REGEX).
+     * Ядро пересоздаёт код из названия при переименовании — apply возвращает код из спецификации.
+     */
+    public const SECTION_CODE_PATTERN = '/^[a-z0-9][a-z0-9_.-]{0,49}$/';
+
+    /** Группа ролей CRM для типов цифрового рабочего места (crm: Security\Role\GroupCodeGenerator). */
+    public const SECTION_ROLE_GROUP_PREFIX = 'AUTOMATED_SOLUTION_';
+
+    /**
+     * Где живут права каждого типа: код рабочего места или null (CRM). Места типов спецификации задаёт её
+     * раздел sections; без него, как и для типов не из спецификации, — как на портале.
+     *
+     * @return array<string, ?string> код типа → код рабочего места
+     */
+    public static function placement(array $desired, array $live): array
+    {
+        $out = [];
+        foreach ($live['smart_processes'] ?? [] as $code => $type) {
+            $out[$code] = $type['section'] ?? null;
+        }
+        if (($desired['sections'] ?? null) !== null) {
+            foreach (array_keys($desired['smart_processes'] ?? []) as $code) {
+                $out[$code] = null;
+            }
+            foreach ($desired['sections'] as $section => $info) {
+                foreach ($info['types'] as $type) {
+                    $out[$type] = $section;
+                }
+            }
+        }
+        return $out;
+    }
+
     public static function ufName(int $typeId, string $code): string
     {
         return 'UF_CRM_' . $typeId . '_' . $code;

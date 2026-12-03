@@ -306,7 +306,7 @@ final class Diff
      */
     private function role(string $code, array $want, array $desired, array $actual, array $placement): void
     {
-        foreach ($want['members'] as $member) {
+        foreach (array_unique(array_merge($want['members'], ...array_values($want['section_members'] ?? []))) as $member) {
             $group = substr($member, strlen('group:'));
             if (!isset($desired['groups'][$group]) && !isset($actual['groups'][$group])) {
                 $this->errors[] = "роль {$code}: группы {$group} нет ни в спецификации, ни на портале";
@@ -345,7 +345,8 @@ final class Diff
             if ($have === null && !$permissions && ($section !== '' || $want['permissions'])) {
                 continue;
             }
-            $role = ['name' => $want['name'], 'members' => $want['members'], 'permissions' => $permissions];
+            $members = $section === '' ? $want['members'] : ($want['section_members'][$section] ?? $want['members']);
+            $role = ['name' => $want['name'], 'members' => $members, 'permissions' => $permissions];
             if ($have !== null && $have['name'] === $role['name'] && $have['members'] === $role['members']
                 && $have['permissions'] === $role['permissions']) {
                 continue;

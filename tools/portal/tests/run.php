@@ -74,11 +74,12 @@ function portalFromSpec(array $spec): array
         $state['sections'][$code] = $section + ['id' => count($state['sections']) + 1];
     }
     foreach ($spec['crm_roles'] as $code => $role) {
-        $state['crm_roles'][$code] = $role;
+        $state['crm_roles'][$code] = array_diff_key($role, ['section_members' => true]);
         foreach ($role['permissions'] as $entity => $perms) {
             if (($section = $placement[$entity] ?? null) !== null) {
                 unset($state['crm_roles'][$code]['permissions'][$entity]);
-                $state['section_roles'][$section][$code] ??= ['name' => $role['name'], 'members' => $role['members'], 'permissions' => []];
+                $state['section_roles'][$section][$code] ??= ['name' => $role['name'],
+                    'members' => $role['section_members'][$section] ?? $role['members'], 'permissions' => []];
                 $state['section_roles'][$section][$code]['permissions'][$entity] = $perms;
             }
         }

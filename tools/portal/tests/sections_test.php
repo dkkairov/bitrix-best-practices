@@ -99,3 +99,44 @@ test('Рабочие места: pull — места и права ролей м
     assertSame($spec['crm_roles'], $pulled['crm_roles']);
     assertSame([], Diff::compute($pulled, portalFromSpec($spec))['ops']);
 });
+
+/** Роль со своим составом в рабочем месте: в «Финансах» — ещё и руководители (правка на портале вручную). */
+function sectionMembersYaml(string $sectionMembers = "{finance: [group:TEST_CHIEFS, group:TEST_APPROVERS]}"): string
+{
+    $yaml = str_replace("groups:\n", "groups:\n  TEST_CHIEFS:\n    name: Руководство\n    description: Руководители\n", sectionsYaml());
+    return str_replace("    members: [group:TEST_APPROVERS]\n",
+        "    members: [group:TEST_APPROVERS]\n    section_members: {$sectionMembers}\n", $yaml);
+}
+
+test('Рабочие места: section_members — роль места со своим составом, роль CRM с общим', function () {
+    $spec = specFromYaml(sectionMembersYaml());
+    assertSame(['finance' => ['group:TEST_APPROVERS', 'group:TEST_CHIEFS']], $spec['crm_roles']['TEST_TREASURER']['section_members']);
+    $portal = portalFromSpec($spec);
+    assertSame(['group:TEST_APPROVERS'], $portal['crm_roles']['TEST_TREASURER']['members']);
+    assertSame(['group:TEST_APPROVERS', 'group:TEST_CHIEFS'], $portal['section_roles']['finance']['TEST_TREASURER']['members']);
+    assertSame([], Diff::compute($spec, $portal)['ops']);
+    $portal['section_roles']['finance']['TEST_TREASURER']['members'] = ['group:TEST_APPROVERS'];
+    $ops = Diff::compute($spec, $portal)['ops'];
+    assertSame(['role.set::TEST_TREASURER'], opNames($ops));
+    assertSame('finance', $ops[0]['section']);
+    assertSame(['group:TEST_APPROVERS', 'group:TEST_CHIEFS'], $ops[0]['members']);
+    assertSame(['members'], $ops[0]['changes']);
+});
+
+test('Рабочие места: section_members — место не из sections и чужая группа — ошибки', function () {
+    assertThrows(fn () => specFromYaml(sectionMembersYaml('{money: [group:TEST_CHIEFS]}')), 'section_members.money', 'место не из sections');
+    assertThrows(fn () => specFromYaml(sectionMembersYaml('{finance: [TEST_CHIEFS]}')), 'section_members.finance', 'участник без group:');
+    $errors = Diff::compute(specFromYaml(sectionMembersYaml('{finance: [group:NO_SUCH]}')), emptyPortal())['errors'];
+    assertTrue(str_contains(implode("
+", $errors), 'группы NO_SUCH'), 'чужая группа: ' . implode('; ', $errors));
+});
+
+test('Рабочие места: pull — состав роли места, отличный от роли CRM, уходит в section_members', function () {
+    $spec = specFromYaml(sectionMembersYaml());
+    $pulled = Spec::normalize(Spec::fromLive(portalFromSpec($spec), $spec));
+    assertSame($spec['crm_roles'], $pulled['crm_roles']);
+    assertSame([], Diff::compute($pulled, portalFromSpec($spec))['ops']);
+    $plain = specFromYaml(sectionsYaml());
+    assertTrue(!isset(Spec::fromLive(portalFromSpec($plain), $plain)['crm_roles']['TEST_TREASURER']['section_members']),
+        'при одинаковом составе section_members не пишется');
+});

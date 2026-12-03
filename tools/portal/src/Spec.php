@@ -101,7 +101,7 @@ final class Spec
         $out['sections'] = array_key_exists('sections', $raw) ? $this->sections($raw['sections'], $out['smart_processes']) : null;
         $out['crm_roles'] = [];
         foreach ($this->codeMap($raw['crm_roles'] ?? [], 'crm_roles') as $code => $role) {
-            $out['crm_roles'][$code] = $this->role($role, "crm_roles.{$code}", $out['smart_processes']);
+            $out['crm_roles'][$code] = $this->role($role, "crm_roles.{$code}", $out['smart_processes'], $out['sections']);
         }
         $out['modules'] = $this->modules($raw['modules'] ?? [], $out['smart_processes']);
         $out['bizproc'] = Bizproc::normalize($raw['bizproc'] ?? null, $out['smart_processes'],
@@ -461,25 +461,25 @@ final class Spec
         return $out;
     }
 
-    private function role(mixed $raw, string $path, array $types): array
+    private function role(mixed $raw, string $path, array $types, ?array $sections = null): array
     {
         if (!is_array($raw)) {
             $this->error($path, 'ожидается объект {name, members, permissions}');
             return ['name' => '', 'members' => [], 'permissions' => []];
         }
-        $this->unknownKeys($raw, ['name', 'members', 'permissions'], $path);
-        $members = [];
-        foreach ((array) ($raw['members'] ?? []) as $i => $member) {
-            if (!is_string($member) || !str_starts_with($member, 'group:')
-                || !preg_match(PortalModel::GROUP_REF_PATTERN, substr($member, strlen('group:')))) {
-                $this->error("{$path}.members[{$i}]", 'участник — группа по символьному коду, например group:D16_TREASURER или group:EMPLOYEES_s1; здесь '
-                    . json_encode($member, JSON_UNESCAPED_UNICODE));
+        $this->unknownKeys($raw, ['name', 'members', 'section_members', 'permissions'], $path);
+        $members = $this->members($raw['members'] ?? [], "{$path}.members");
+        // свой состав роли в рабочем месте (по умолчанию — members): место → группы
+        $sectionMembers = [];
+        foreach ($this->codeMap($raw['section_members'] ?? [], "{$path}.section_members", PortalModel::SECTION_CODE_PATTERN)
+            as $section => $list) {
+            if (!isset($sections[$section])) {
+                $this->error("{$path}.section_members.{$section}", 'рабочего места нет в разделе sections');
                 continue;
             }
-            $members[] = $member;
+            $sectionMembers[$section] = $this->members($list, "{$path}.section_members.{$section}");
         }
-        $members = array_values(array_unique($members));
-        sort($members);
+        ksort($sectionMembers);
         $permissions = [];
         foreach ($this->codeMap($raw['permissions'] ?? [], "{$path}.permissions") as $entity => $perms) {
             $stages = isset($types[$entity]) ? array_column((array) $types[$entity]['stages'], 'code') : null;
@@ -496,8 +496,27 @@ final class Spec
                 $permissions[$entity][$perm] = $this->permission($perm, $value, $p, $stages);
             }
         }
-        return ['name' => $this->text($raw['name'] ?? null, "{$path}.name"), 'members' => $members,
-            'permissions' => self::canonicalPermissions($permissions)];
+        return ['name' => $this->text($raw['name'] ?? null, "{$path}.name"), 'members' => $members]
+            + ($sectionMembers ? ['section_members' => $sectionMembers] : [])
+            + ['permissions' => self::canonicalPermissions($permissions)];
+    }
+
+    /** Участники роли — группы по символьному коду, по алфавиту без повторов. */
+    private function members(mixed $raw, string $path): array
+    {
+        $members = [];
+        foreach ((array) $raw as $i => $member) {
+            if (!is_string($member) || !str_starts_with($member, 'group:')
+                || !preg_match(PortalModel::GROUP_REF_PATTERN, substr($member, strlen('group:')))) {
+                $this->error("{$path}[{$i}]", 'участник — группа по символьному коду, например group:D16_TREASURER или group:EMPLOYEES_s1; здесь '
+                    . json_encode($member, JSON_UNESCAPED_UNICODE));
+                continue;
+            }
+            $members[] = $member;
+        }
+        $members = array_values(array_unique($members));
+        sort($members);
+        return $members;
     }
 
     /** Значение права: «all» или {default: all, stages: {PAID: none}}; у TRANSITION — any/blocked/inherit или список стадий. */
@@ -737,7 +756,9 @@ final class Spec
                         : $value['default'];
                 }
             }
-            $doc['crm_roles'][$code] = ['name' => $role['name'], 'members' => $role['members'], 'permissions' => $permissions];
+            $doc['crm_roles'][$code] = ['name' => $role['name'], 'members' => $role['members']]
+                + (empty($role['section_members']) ? [] : ['section_members' => $role['section_members']])
+                + ['permissions' => $permissions];
         }
         if (!empty($canonical['modules'])) {
             $doc['modules'] = $canonical['modules'];
@@ -772,11 +793,14 @@ final class Spec
             $state['sections'][$section] = ['title' => $info['title'],
                 'types' => array_values(array_intersect($info['types'], array_keys($state['smart_processes'])))];
         }
-        foreach ($state['section_roles'] ?? [] as $roles) {
+        foreach ($state['section_roles'] ?? [] as $section => $roles) {
             foreach ($roles as $code => $role) {
                 $state['crm_roles'][$code] ??= ['name' => $role['name'], 'members' => $role['members'], 'permissions' => []];
                 $state['crm_roles'][$code]['permissions'] += $role['permissions'];
                 ksort($state['crm_roles'][$code]['permissions']);
+                if ($role['members'] !== $state['crm_roles'][$code]['members']) {
+                    $state['crm_roles'][$code]['section_members'][$section] = $role['members'];
+                }
             }
         }
         ksort($state['crm_roles']);

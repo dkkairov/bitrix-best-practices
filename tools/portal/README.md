@@ -16,6 +16,8 @@ php tools/portal/portal.php plan  <spec> --transport=docker  # расхожде�
 php tools/portal/portal.php apply <spec> --transport=docker --confirm=<отпечаток>
 php tools/portal/portal.php pull  [<spec>] --transport=docker [-o <файл>]
 php tools/portal/portal.php items <spec> <csv> --process=<КОД> --key=<ПОЛЕ,…> --transport=docker [--update] [--confirm=<отпечаток>]
+php tools/portal/portal.php preflight <spec> --transport=ssh   # перед первым apply; только чтение
+php tools/portal/portal.php install <spec> --transport=ssh [--confirm=yes]   # модули d16.* из /local/modules
 ```
 
 | Команда | Что делает |
@@ -24,6 +26,8 @@ php tools/portal/portal.php items <spec> <csv> --process=<КОД> --key=<ПОЛ�
 | `plan` | читает портал, печатает операции, замечания и ошибки; в конце — отпечаток плана. `--json` — для машины |
 | `apply` | заново строит план; без `--confirm` или при другом отпечатке **ничего не меняет**. Совпал — выполняет, затем снова читает портал: «изменений нет» или что осталось |
 | `items` | элементы справочника из CSV (столбцы — `TITLE` и коды полей типа); по ключу `--key` повторный запуск не плодит дубли. Без `--confirm` — только план; отличия существующих — замечание, перезапись — только с `--update` (правки на портале важнее) |
+| `preflight` | только чтение: версии, цифровые рабочие места в лицензии, базовая валюта и сделки по валютам, роли CRM групп-участников ролей спецификации (все группы ролей: CRM, рабочие места, формы), что уже есть (типы, места, модули `d16`, `/local` и git ли он), cron агентов. В конце — «До apply решить»: роль-администратор у группы (роли спецификации не действуют), смена базовой валюты, места недоступны, нет cron, `/local` не git |
+| `install` | модули из раздела `modules`, которые лежат в `/local/modules` и не установлены: без `--confirm=yes` — список, с ним — `DoInstall` по очереди, на первой ошибке стоп. Модуль без папки — ошибка (сначала выложить код). Установленные не трогает |
 | `pull` | живое состояние → документ спецификации. Со спецификацией — только её коды; без — всё, у чего есть код и что выражается спецификацией. Остальное пропускается с замечанием `! не выгружено …`: типы с воронками или своими стадиями (`BX_SMART_*`), роли с участниками не по коду (`raw:G1`, пользователи, отделы — иначе `apply` по снимку отвязал бы их). Шаблоны БП (по коду) и роботы — разбором `tools/bpt` в раздел `bizproc` (шаги внутри `spec:`) |
 
 **Порядок работы агента:** `check` → `plan` → показать план человеку → его «да» → `apply --confirm=<отпечаток
@@ -44,7 +48,7 @@ php tools/portal/portal.php items <spec> <csv> --process=<КОД> --key=<ПОЛ�
 | Транспорт | Как запускается PHP | Настройки |
 |---|---|---|
 | `docker` | `docker compose exec -T --user=bitrix php php` в папке стенда | `DOCKER_DIR` (`C:/docker/b24-test`), `DOCKER_SERVICE` (`php`), `DOCKER_USER` (`bitrix`), `DOCKER_PORTAL_ROOT` (`/opt/www`); ключи `--docker-dir`, `--root` |
-| `ssh` | `ssh -p <порт> -o BatchMode=yes <user>@<host> php` | `SSH_HOST`, `SSH_USER`, `SSH_PORT` (22), `PORTAL_ROOT`, `SSH_SUDO_USER` (вход другим пользователем → `sudo -n -u bitrix php`); ключи `--ssh-host`, `--ssh-user`, `--ssh-port`, `--root`, `--sudo-user` |
+| `ssh` | `ssh -p <порт> -o BatchMode=yes <user>@<host> php` | `SSH_HOST`, `SSH_USER`, `SSH_PORT` (22), `PORTAL_ROOT`, `SSH_SUDO_USER` (вход другим пользователем → `sudo -n -u bitrix php`), `SSH_KEY` (файл ключа без пароля — только он, `IdentitiesOnly`; пусто — `~/.ssh/config` и агент); ключи `--ssh-host`, `--ssh-user`, `--ssh-port`, `--root`, `--sudo-user`, `--ssh-key` |
 
 **Не от root.** От root ядро создаёт файлы кэша, которые веб-сервер потом не сбросит
 ([antipattern-cli-php-as-root](../../wiki/development/server-admin/antipattern-cli-php-as-root.md)).

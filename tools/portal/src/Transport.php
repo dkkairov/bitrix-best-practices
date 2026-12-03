@@ -41,7 +41,12 @@ final class Transport
                 'port' => (string) ($opts['ssh-port'] ?? $env['SSH_PORT'] ?? '22'),
                 'sudo' => $opts['sudo-user'] ?? $env['SSH_SUDO_USER'] ?? '',
                 'root' => $opts['root'] ?? $env['PORTAL_ROOT'] ?? '',
+                // файл ключа (без пароля: BatchMode); пусто — ключи из ~/.ssh/config и агента
+                'key' => (string) ($opts['ssh-key'] ?? $env['SSH_KEY'] ?? ''),
             ];
+            if ($cfg['key'] !== '' && !is_file($cfg['key'])) {
+                throw new PortalException("нет файла ключа SSH_KEY: {$cfg['key']}");
+            }
             foreach (['host' => 'SSH_HOST', 'user' => 'SSH_USER', 'root' => 'PORTAL_ROOT'] as $key => $name) {
                 if ($cfg[$key] === '') {
                     throw new PortalException("для ssh нужен {$name} (в .env или ключом командной строки)");
@@ -75,7 +80,8 @@ final class Transport
             return ['docker', 'compose', 'exec', '-T', '--user=' . $this->cfg['user'], $this->cfg['service'], 'php'];
         }
         $remote = $this->cfg['sudo'] !== '' ? "sudo -n -u {$this->cfg['sudo']} php" : 'php';
-        return ['ssh', '-p', $this->cfg['port'], '-o', 'BatchMode=yes', "{$this->cfg['user']}@{$this->cfg['host']}", $remote];
+        $key = ($this->cfg['key'] ?? '') !== '' ? ['-i', $this->cfg['key'], '-o', 'IdentitiesOnly=yes'] : [];
+        return ['ssh', '-p', $this->cfg['port'], '-o', 'BatchMode=yes', ...$key, "{$this->cfg['user']}@{$this->cfg['host']}", $remote];
     }
 
     public function root(): string

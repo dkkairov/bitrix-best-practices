@@ -60,6 +60,14 @@ test('Транспорт: ssh — из .env, ключи важнее; root за�
     assertThrows(fn () => Transport::fromOptions(['transport' => 'ssh'], ['SSH_HOST' => 'h', 'SSH_USER' => 'bitrix']), 'PORTAL_ROOT', 'нет корня');
 });
 
+test('Транспорт: ssh — файл ключа SSH_KEY только этим ключом; нет файла — ошибка', function () {
+    $env = ['SSH_HOST' => 'portal.example', 'SSH_USER' => 'bitrix', 'PORTAL_ROOT' => '/home/bitrix/www', 'SSH_KEY' => __FILE__];
+    assertSame(['ssh', '-p', '22', '-o', 'BatchMode=yes', '-i', __FILE__, '-o', 'IdentitiesOnly=yes', 'bitrix@portal.example', 'php'],
+        Transport::fromOptions(['transport' => 'ssh'], $env)->command());
+    assertThrows(fn () => Transport::fromOptions(['transport' => 'ssh'], ['SSH_KEY' => __DIR__ . '/no-such-key'] + $env),
+        'нет файла ключа', 'нет файла');
+});
+
 test('Транспорт: .env — комментарии, кавычки, пустой файл', function () {
     $file = tempnam(sys_get_temp_dir(), 'env');
     file_put_contents($file, "# доступ\nSSH_HOST=portal.example\nSSH_USER=\"bitrix\"\n\nPORTAL_ROOT='/home/bitrix/www'\nbad line\n");

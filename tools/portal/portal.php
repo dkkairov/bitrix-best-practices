@@ -9,12 +9,12 @@
  *   php tools/portal/portal.php items <spec> <csv> --process=<КОД> --key=<ПОЛЕ,…> --transport=docker [--update] [--confirm=…]
  *
  * Ключи: --transport=docker|ssh, --env=<.env>, --docker-dir, --root, --ssh-host, --ssh-user, --ssh-port,
- * --sudo-user, --json, --backup-dir (резервные копии шаблонов и роботов до замены). Подробно — README.md. Коды выхода: 0 — успех, 1 — ошибки, 2 — неверный вызов.
+ * --sudo-user, --ssh-key, --json, --backup-dir (резервные копии шаблонов и роботов до замены). Подробно — README.md. Коды выхода: 0 — успех, 1 — ошибки, 2 — неверный вызов.
  */
 
 declare(strict_types=1);
 
-foreach (['PortalException', 'Model', 'Spec', 'Diff', 'Items', 'Transport', 'Bizproc'] as $class) {
+foreach (['PortalException', 'Model', 'Spec', 'Diff', 'Items', 'Transport', 'Bizproc', 'Preflight'] as $class) {
     require_once __DIR__ . "/src/{$class}.php";
 }
 Bizproc::requireBpt();
@@ -27,6 +27,8 @@ try {
         'apply' => cmd_apply($args, $opts),
         'pull' => cmd_pull($args, $opts),
         'items' => cmd_items($args, $opts),
+        'preflight' => cmd_preflight($args, $opts),
+        'install' => cmd_install($args, $opts),
         default => usage(),
     });
 } catch (PortalException $e) {
@@ -38,8 +40,71 @@ function usage(): int
 {
     fwrite(STDERR, "Команды: check <spec> | plan <spec> | apply <spec> --confirm=<отпечаток> | pull [<spec>] [-o файл]\n"
         . "         items <spec> <csv> --process=<КОД> --key=<ПОЛЕ,…> [--update] [--confirm=<отпечаток>]\n"
+        . "         preflight <spec> (только чтение) | install <spec> [--confirm=yes] (модули из раздела modules)\n"
         . "Портал: --transport=docker (стенд C:/docker/b24-test) или --transport=ssh (доступ из .env). См. tools/portal/README.md\n");
     return 2;
+}
+
+/**
+ * Установка модулей из раздела modules спецификации, которые лежат в /local/modules и ещё не установлены.
+ * Без --confirm=yes — только список; модуль без папки — ошибка (сначала выложить код).
+ */
+function cmd_install(array $args, array $opts): int
+{
+    $file = spec_file($args);
+    $spec = Spec::normalize(Spec::load($file));
+    $transport = transport($opts, $file);
+    $confirm = ($opts['confirm'] ?? null) === 'yes';
+    $result = $transport->run('install', ['modules' => array_keys($spec['modules']), 'confirm' => $confirm]);
+    echo 'Портал: ' . $transport->describe() . PHP_EOL;
+    echo 'Установлены: ' . ($result['installed'] ? implode(', ', $result['installed']) : 'нет') . PHP_EOL;
+    if ($result['missing']) {
+        echo 'Нет папки в /local/modules (сначала выложить код): ' . implode(', ', $result['missing']) . PHP_EOL;
+        return 1;
+    }
+    if (!$result['to_install']) {
+        echo 'Ставить нечего.' . PHP_EOL;
+        return 0;
+    }
+    if (!$confirm) {
+        echo 'Будут установлены: ' . implode(', ', $result['to_install']) . PHP_EOL
+            . 'Установить: install … --confirm=yes' . PHP_EOL;
+        return 0;
+    }
+    echo 'Установлено: ' . ($result['done'] ? implode(', ', $result['done']) : 'ничего') . PHP_EOL;
+    if ($result['failed']) {
+        echo "Ошибка {$result['failed']['module']}: {$result['failed']['message']}" . PHP_EOL;
+        return 1;
+    }
+    return 0;
+}
+
+/**
+ * Проверка портала перед первым apply — только чтение: версии, рабочие места в лицензии, валюта, роли штатных
+ * групп, что уже есть, cron. «!» — то, что решить до apply (см. Preflight::warnings).
+ */
+function cmd_preflight(array $args, array $opts): int
+{
+    $file = spec_file($args);
+    $spec = Spec::normalize(Spec::load($file));
+    $transport = transport($opts, $file);
+    $members = [];
+    foreach ($spec['crm_roles'] as $role) {
+        foreach ($role['members'] as $member) {
+            $members[] = substr($member, strlen('group:'));
+        }
+    }
+    $report = $transport->run('preflight', ['groups' => array_values(array_unique($members))]);
+    if (isset($opts['json'])) {
+        echo json_encode($report, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . PHP_EOL;
+        return 0;
+    }
+    echo 'Портал: ' . $transport->describe() . PHP_EOL;
+    echo Spec::dump($report);
+    $warnings = Preflight::warnings($spec, $report);
+    echo $warnings ? 'До apply решить:' . PHP_EOL . implode('', array_map(fn ($w) => "  ! {$w}" . PHP_EOL, $warnings))
+        : 'Препятствий для apply не видно.' . PHP_EOL;
+    return 0;
 }
 
 function cmd_check(array $args, array $opts): int

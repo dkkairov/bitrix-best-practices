@@ -95,7 +95,7 @@ crm_roles:                        # роли по символьному код�
         READ: all
         WRITE: {default: none, stages: {PAID: all}}
         TRANSITION: {default: blocked, stages: {ON_PAYMENT: [PAID]}}
-modules:                          # только d16.*; строки (true → Y, список → JSON); ID — {{smart:…}}, {{field:…}}
+modules:                          # только d16.*; строки (true → Y, список → JSON); ID — {{smart:…}}, {{field:…}}, {{stage:…}}
   d16.registry: {enabled: true}
 ```
 
@@ -206,9 +206,10 @@ bizproc:
 
 **Опции модулей** (раздел `modules`). Значения хранятся строками (`true` → `Y`, список и объект → JSON). ID
 портала в опции не пишут — плейсхолдеры: `{{smart:D16_PAYMENTS}}` — ID типа (entityTypeId), `{{field:D16_PAYMENTS/PROJECT}}`
-— `UF_CRM_<ID>_PROJECT`. `"{{smart:…}}"` целиком в строке становится числом (модули ждут ID целым). `check`
+— `UF_CRM_<ID>_PROJECT`, `{{stage:D16_REGISTRIES/PAID}}` — ID стадии воронки по умолчанию (`DT<ID>_<воронка>:PAID`;
+стадия — из `stages` процесса в спецификации). `"{{smart:…}}"` целиком в строке становится числом (модули ждут ID целым). `check`
 проверяет коды по спецификации, `plan` переводит их по живому порталу и сравнивает уже готовое значение;
-типа или поля ещё нет на портале — замечание «сравню после apply». Системные поля (`OPPORTUNITY_WITH_CURRENCY`,
+типа, поля или стадии ещё нет на портале — замечание «сравню после apply». Системные поля (`OPPORTUNITY_WITH_CURRENCY`,
 `ASSIGNED_BY_ID`) пишутся как есть. `pull` выгружает опции значениями портала (с ID) — плейсхолдеры в
 спецификацию возвращают руками.
 ```yaml

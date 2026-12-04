@@ -379,6 +379,32 @@ test('План: опция модуля после apply — изменений 
     assertSame([], Diff::compute($spec, approvalPortal($spec, $applied))['ops']);
 });
 
+test('План: {{stage:КОД/СТАДИЯ}} в опции модуля → STATUS_ID стадии этого портала (префикс воронки + код)', function () {
+    $spec = specFromYaml(<<<'YAML'
+smart_processes:
+  P_REG:
+    title: Реестры
+    stages: [{code: NEW, name: Новые}, {code: PAID, name: Оплачено}, {code: SUCCESS, name: Успех, semantics: success}, {code: FAIL, name: Провал, semantics: fail}]
+modules:
+  d16.registry:
+    pairs: [{parentEntityTypeId: "{{smart:P_REG}}", parentStages: {NEW: "{{stage:P_REG/NEW}}", PAID: "{{stage:P_REG/PAID}}"}}]
+YAML);
+    $portal = portalFromSpec($spec);
+    $portal['smart_processes']['P_REG']['ids'] = ['entity_type_id' => 1044, 'type_id' => 7, 'stage_prefix' => 'DT1044_11:'];
+    $portal['modules']['d16.registry'] = ['installed' => true, 'options' => []];
+    $ops = Diff::compute($spec, $portal)['ops'];
+    assertSame('[{"parentEntityTypeId":1044,"parentStages":{"NEW":"DT1044_11:NEW","PAID":"DT1044_11:PAID"}}]', $ops[0]['value']);
+    $portal['modules']['d16.registry']['options']['pairs'] = $ops[0]['value'];
+    assertSame([], Diff::compute($spec, $portal)['ops'], 'после apply — изменений нет');
+    unset($portal['smart_processes']['P_REG']['stages'][1]);
+    $portal['smart_processes']['P_REG']['stages'] = array_values($portal['smart_processes']['P_REG']['stages']);
+    $portal['modules']['d16.registry']['options'] = [];
+    $diff = Diff::compute($spec, $portal);
+    assertTrue(str_contains(implode("
+", $diff['notes']), 'd16.registry: pairs — стадии P_REG/PAID ещё нет на портале'), implode("
+", $diff['notes']));
+});
+
 test('План: типа или поля из опции ещё нет на портале — сравнение откладывается, не ошибка', function () {
     $spec = approvalSpec();
     $portal = approvalPortal($spec, null);

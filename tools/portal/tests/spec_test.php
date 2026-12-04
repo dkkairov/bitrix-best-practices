@@ -190,6 +190,22 @@ test('Спецификация: плейсхолдеры в опциях мод�
     assertThrows(fn () => specFromYaml(sprintf($yaml, 'P_NONE', 'P_PAY/PROJECT')), '{{smart:P_NONE}} — нет такого смарт-процесса', 'тип');
     assertThrows(fn () => specFromYaml(sprintf($yaml, 'P_PAY', 'P_PAY/NOPE')), '{{field:P_PAY/NOPE}} — у P_PAY нет поля NOPE', 'поле');
     assertThrows(fn () => specFromYaml(sprintf($yaml, 'P_PAY', 'PROJECT')), 'поле — с кодом смарт-процесса', 'без процесса');
-    assertThrows(fn () => specFromYaml(str_replace('{{smart:%s}}', '{{stage:%s}}', sprintf(str_replace('{{smart:%s}}', '{{stage:P_PAY}}', $yaml), 'P_PAY/PROJECT'))),
-        'есть только {{smart:КОД}} и {{field:КОД/ПОЛЕ}}', 'чужой вид');
+    assertThrows(fn () => specFromYaml(sprintf(str_replace('{{smart:%s}}', '{{group:P_PAY}}', $yaml), 'P_PAY/PROJECT')),
+        'есть только {{smart:КОД}}, {{field:КОД/ПОЛЕ}} и {{stage:КОД/СТАДИЯ}}', 'чужой вид');
+});
+
+test('Спецификация: {{stage:КОД/СТАДИЯ}} в опции модуля — стадия из спецификации процесса', function () {
+    $yaml = "smart_processes:
+  P_REG:
+    title: Реестры
+    stages: [{code: NEW, name: Новые}, {code: PAID, name: Оплачено}, {code: SUCCESS, name: Успех, semantics: success}, {code: FAIL, name: Провал, semantics: fail}]
+"
+        . "modules:
+  d16.registry:
+    pairs: [{parentStages: {PAID: \"{{stage:%s}}\"}}]
+";
+    specFromYaml(sprintf($yaml, 'P_REG/PAID'));
+    assertThrows(fn () => specFromYaml(sprintf($yaml, 'P_REG/LOST')), '{{stage:P_REG/LOST}} — у P_REG нет стадии LOST', 'стадия');
+    assertThrows(fn () => specFromYaml(sprintf($yaml, 'PAID')), 'стадия — с кодом смарт-процесса', 'без процесса');
+    assertThrows(fn () => specFromYaml(sprintf($yaml, 'P_NONE/PAID')), '{{stage:P_NONE/PAID}} — нет такого смарт-процесса', 'процесс');
 });

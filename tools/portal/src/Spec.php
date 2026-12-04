@@ -653,7 +653,8 @@ final class Spec
 
     /**
      * Плейсхолдеры в опции модуля — коды спецификации вместо ID портала: {{smart:КОД}} → ID типа (entityTypeId),
-     * {{field:КОД/ПОЛЕ}} → UF_CRM_<ID>_ПОЛЕ. Разрешает Diff по живому порталу (self::resolveOption).
+     * {{field:КОД/ПОЛЕ}} → UF_CRM_<ID>_ПОЛЕ, {{stage:КОД/СТАДИЯ}} → STATUS_ID стадии воронки по умолчанию
+     * (DT<ID>_<воронка>:СТАДИЯ). Разрешает Diff по живому порталу (self::resolveOption).
      *
      * @return list<array{0: string, 1: string}> вид и ссылка
      */
@@ -668,28 +669,33 @@ final class Spec
         if ($kind === 'smart') {
             return isset($types[$ref]) ? null : 'нет такого смарт-процесса в спецификации';
         }
-        if ($kind !== 'field') {
-            return 'в опциях модулей есть только {{smart:КОД}} и {{field:КОД/ПОЛЕ}}';
+        if ($kind !== 'field' && $kind !== 'stage') {
+            return 'в опциях модулей есть только {{smart:КОД}}, {{field:КОД/ПОЛЕ}} и {{stage:КОД/СТАДИЯ}}';
         }
-        [$type, $field] = array_pad(explode('/', $ref, 2), 2, null);
-        if ($field === null) {
-            return 'поле — с кодом смарт-процесса: {{field:КОД/ПОЛЕ}}';
+        [$type, $code] = array_pad(explode('/', $ref, 2), 2, null);
+        if ($code === null) {
+            return $kind === 'field' ? 'поле — с кодом смарт-процесса: {{field:КОД/ПОЛЕ}}'
+                : 'стадия — с кодом смарт-процесса: {{stage:КОД/СТАДИЯ}}';
         }
         if (!isset($types[$type])) {
             return 'нет такого смарт-процесса в спецификации';
         }
-        return isset($types[$type]['fields'][$field]) ? null : "у {$type} нет поля {$field} в спецификации";
+        if ($kind === 'stage') {
+            return in_array($code, array_column((array) $types[$type]['stages'], 'code'), true) ? null
+                : "у {$type} нет стадии {$code} в спецификации";
+        }
+        return isset($types[$type]['fields'][$code]) ? null : "у {$type} нет поля {$code} в спецификации";
     }
 
     /**
      * Опция модуля с плейсхолдерами → значение для этого портала. "{{smart:КОД}}" целиком в JSON-строке
      * становится числом (модули ждут entityTypeId целым), внутри строки — цифрами.
      *
-     * @throws PortalException типа или поля ещё нет на портале (создаст apply)
+     * @throws PortalException типа, поля или стадии ещё нет на портале (создаст apply)
      */
     public static function resolveOption(string $value, array $live): string
     {
-        return (string) preg_replace_callback('/("?)\{\{(smart|field):([^{}]*)\}\}("?)/', function (array $m) use ($live): string {
+        return (string) preg_replace_callback('/("?)\{\{(smart|field|stage):([^{}]*)\}\}("?)/', function (array $m) use ($live): string {
             [, $open, $kind, $ref, $close] = $m;
             [$code, $field] = array_pad(explode('/', $ref, 2), 2, null);
             $ids = $live['smart_processes'][$code]['ids'] ?? null;
@@ -699,6 +705,12 @@ final class Spec
             if ($kind === 'smart') {
                 $id = (string) $ids['entity_type_id'];
                 return $open === '"' && $close === '"' ? $id : $open . $id . $close;
+            }
+            if ($kind === 'stage') {
+                if (!in_array($field, array_column($live['smart_processes'][$code]['stages'] ?? [], 'code'), true)) {
+                    throw new PortalException("стадии {$code}/{$field} ещё нет на портале");
+                }
+                return $open . $ids['stage_prefix'] . $field . $close;
             }
             if (!isset($live['smart_processes'][$code]['fields'][$field])) {
                 throw new PortalException("поля {$code}/{$field} ещё нет на портале");

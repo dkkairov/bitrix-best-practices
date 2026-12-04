@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8"><title>slides</title>
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  html, body { width: 1920px; height: 1080px; overflow: hidden; font-family: "Segoe UI", Arial, sans-serif; color: #fff;
+    background: radial-gradient(1200px 700px at 75% 20%, #2f5fd0 0%, transparent 60%), linear-gradient(135deg, #0a1a45 0%, #13307d 55%, #0d235e 100%); }
+  .scene { position: absolute; inset: 0; display: none; }
+  .show { display: block; }
+  .fade { opacity: 0; transform: translateY(18px); transition: opacity .6s ease, transform .6s ease; }
+  .on { opacity: 1 !important; transform: none !important; }
+  .kicker { font-size: 30px; letter-spacing: .12em; text-transform: uppercase; color: #ffd166; font-weight: 600; }
+  h1 { font-size: 104px; font-weight: 700; line-height: 1.05; }
+  .sub { font-size: 44px; color: #cfe0ff; margin-top: 28px; }
+  .center { position: absolute; left: 160px; top: 50%; transform: translateY(-50%); }
+  .bar { width: 140px; height: 10px; background: #ffb703; border-radius: 5px; margin: 34px 0; }
+  /* путь платежа */
+  .title2 { position: absolute; left: 110px; top: 90px; font-size: 56px; font-weight: 700; }
+  .chain { position: absolute; left: 110px; right: 110px; top: 330px; display: flex; gap: 22px; }
+  .st { flex: 1; position: relative; height: 120px; background: #e9f1ff; color: #10245e; border-radius: 16px; display: flex; align-items: center;
+    justify-content: center; text-align: center; font-size: 30px; font-weight: 700; padding: 0 14px; line-height: 1.15; transition: background .4s, box-shadow .4s, opacity .6s, transform .6s; }
+  .st:not(:last-child)::after { content: ""; position: absolute; right: -20px; top: 50%; border: 12px solid transparent; border-left: 14px solid #9fb8f0; transform: translateY(-50%); }
+  .st.hot { background: #ffb703; color: #1b1b1b; box-shadow: 0 0 0 6px rgba(255,183,3,.3), 0 0 40px rgba(255,183,3,.55); }
+  .st.done { background: #6ee7a8; color: #0b3b25; }
+  .who { position: absolute; top: 480px; width: 300px; transform: translateX(-50%); display: flex; flex-direction: column; gap: 12px; align-items: center; text-align: center; }
+  .who.fade { transform: translate(-50%, 18px); } .who.on { transform: translateX(-50%) !important; }
+  .badge { background: rgba(255,255,255,.12); border: 2px solid rgba(255,255,255,.35); border-radius: 30px; padding: 7px 14px; font-size: 21px; white-space: nowrap; }
+  .cap { font-size: 23px; color: #cfe0ff; }
+  .mini { position: absolute; left: 50%; top: 820px; transform: translateX(-50%); display: flex; align-items: center; gap: 26px; font-size: 30px; }
+  .mini.fade { transform: translate(-50%, 18px); } .mini.on { transform: translateX(-50%) !important; }
+  .mchip { white-space: nowrap; padding: 18px 34px; border-radius: 14px; font-weight: 700; background: #e9f1ff; color: #10245e; }
+  .mchip.red { background: #ef4f5f; color: #fff; }
+  .marr { color: #ffd166; font-size: 26px; display: flex; flex-direction: column; align-items: center; }
+  .marr b { font-size: 40px; line-height: 1; }
+  .badge.y { border-color: #ffd166; color: #ffd166; }
+  .rework { position: absolute; top: 760px; height: 96px; width: 360px; border-radius: 16px; background: #ef4f5f; color: #fff; display: flex; align-items: center;
+    justify-content: center; font-size: 32px; font-weight: 700; }
+  .loop { position: absolute; top: 450px; }
+  .note2 { position: absolute; left: 110px; bottom: 80px; font-size: 30px; color: #cfe0ff; }
+  /* памятка */
+  .rules { position: absolute; left: 160px; top: 270px; display: flex; flex-direction: column; gap: 34px; }
+  .rule { display: flex; gap: 30px; align-items: center; background: rgba(255,255,255,.1); border: 2px solid rgba(255,255,255,.22); border-radius: 22px;
+    padding: 30px 40px; width: 1500px; font-size: 40px; line-height: 1.25; }
+  .ico { flex: 0 0 72px; height: 72px; border-radius: 50%; background: #ffb703; display: flex; align-items: center; justify-content: center; }
+  .ico svg { width: 40px; height: 40px; stroke: #1b1b1b; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+</style></head>
+<body>
+<!-- s01 заставка -->
+<div class="scene" id="s01"><div class="center">
+  <div class="kicker fade" data-at="0" data-d="0">Финансы → Реестры платежей</div>
+  <div class="bar fade" data-at="0" data-d="0.2"></div>
+  <h1 class="fade" data-at="0" data-d="0.3">Реестры платежей в Битрикс24</h1>
+  <div class="sub fade" data-at="0" data-d="0.8">Как собрать, утвердить и оплатить реестр</div>
+</div></div>
+
+<!-- s02 что такое реестр -->
+<div class="scene" id="s02">
+  <div class="title2 fade" data-at="0" data-d="0">Реестр платежей</div>
+  <div class="chain" style="left:110px;right:110px">
+    <div class="st fade" id="c-wait" data-at="0" data-d="0.3" style="background:#d9f7e8">Согласованные платежи</div>
+    <div class="st fade" id="c-new" data-at="0" data-d="0.6">Новые</div>
+    <div class="st fade" id="c-conf" data-at="0" data-d="0.9">Утверждение</div>
+    <div class="st fade" id="c-pay" data-at="0" data-d="1.2">На оплате</div>
+    <div class="st fade" id="c-paid" data-at="0" data-d="1.5">Оплачено</div>
+  </div>
+  <div class="who fade" style="left:271px" data-at="1"><div class="badge y">только согласованные</div><div class="cap">одного проекта</div></div>
+  <div class="who fade" style="left:616px" data-at="2"><div class="badge">Финансовый директор</div><div class="cap">собирает и отправляет</div></div>
+  <div class="who fade" style="left:960px" data-at="3"><div class="badge">Генеральный директор</div><div class="cap">утверждает</div></div>
+  <div class="who fade" style="left:1477px" data-at="3" data-d="1.6"><div class="badge">Казначей</div><div class="cap">оплачивает</div></div>
+  <div class="mini fade" data-at="4">
+    <div class="mchip">Утверждение</div><div class="marr">отказ<b>→</b></div>
+    <div class="mchip red">На доработке</div><div class="marr">платежи<b>→</b></div>
+    <div class="mchip" style="background:#d9f7e8">Ожидание включения</div>
+  </div>
+</div>
+
+<!-- s10 памятка -->
+<div class="scene" id="s10">
+  <div class="title2 fade" data-at="0" data-d="0">Запомните</div>
+  <div class="rules">
+    <div class="rule fade" data-at="0"><div class="ico"><svg viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg></div>Реестр не удаляют: ненужный — в «Провал», платежи вернутся в ожидание</div>
+    <div class="rule fade" data-at="1"><div class="ico"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></div>Платёж, отменённый до утверждения, сам уйдёт из реестра</div>
+    <div class="rule fade" data-at="2"><div class="ico"><svg viewBox="0 0 24 24"><path d="M5 12l5 5L20 7"/></svg></div>«Оплачено» ставит только казначей</div>
+  </div>
+</div>
+
+<!-- s11 финал -->
+<div class="scene" id="s11"><div class="center">
+  <h1 class="fade" data-at="0" data-d="0">Реестры платежей в Битрикс24</h1>
+  <div class="bar fade" data-at="0" data-d="0.3"></div>
+</div></div>
+
+<script>
+  // ?scene=s02&t=[старты фраз] — показывает элементы data-at=<номер фразы> (+data-d секунд) по таймингам озвучки
+  const q = new URLSearchParams(location.search);
+  const id = q.get('scene'); const starts = JSON.parse(q.get('t') || '[0]');
+  const sc = document.getElementById(id); sc.classList.add('show');
+  window.go = () => {
+    sc.querySelectorAll('[data-at]').forEach((el) => {
+      const t = (starts[+el.dataset.at] || 0) + (+(el.dataset.d || 0.15));
+      setTimeout(() => el.classList.add('on'), t * 1000);
+    });
+    if (id === 's02') {
+      const hot = (ids, t, cls = 'hot') => setTimeout(() => { document.querySelectorAll('.st').forEach(e => e.classList.remove('hot'));
+        ids.forEach(i => document.getElementById(i).classList.add(cls)); }, t * 1000);
+      if (document.getElementById('c-appr')) {
+        hot(['c-new'], starts[1] + 0.2); hot(['c-appr'], starts[1] + 2.0); hot(['c-appr'], starts[2] + 0.2);
+        hot(['c-wait'], starts[3] + 0.3); hot(['c-conf'], starts[3] + 2.4); hot(['c-pay', 'c-paid'], starts[3] + 4.2); hot(['c-appr'], starts[4] + 0.2);
+      } else {   // урок «Реестры»
+        hot(['c-wait'], starts[1] + 0.2); hot(['c-new'], starts[2] + 0.2); hot(['c-conf'], starts[3] + 0.2); hot(['c-pay', 'c-paid'], starts[3] + 1.8); hot(['c-conf'], starts[4] + 0.2);
+      }
+    }
+  };
+</script>
+</body></html>

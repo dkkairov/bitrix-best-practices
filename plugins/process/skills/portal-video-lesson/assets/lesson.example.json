@@ -1,0 +1,21 @@
+{
+  "out": "registries",
+  "title": "Реестры платежей в Битрикс24",
+  "stand": {
+    "url": "http://localhost:8588",
+    "env": "C:/OSPanel/home/bitrix-tasqaz/.env",
+    "browser": "msedge"
+  },
+  "videoLogin": "^[a-z]\\d+_",
+  "mask": [["Стенд D16", "Битрикс"], ["Админ Стенд", "Администратор"]],
+  "junk": "^(TEST |Демо|S\\d)",
+  "hide": "мобильном приложении|стали удобнее|Добавьте описание для стадии",
+  "hideSelectors": [".crm-tracking-entity-details-banner"],
+  "warmup": ["/page/finansy/platezhi/", "/page/finansy/reestry_platezhey/", "/bizproc/userprocesses/"],
+  "playlist": [
+    ["slide-s01", "s01"], ["slide-s02", "s02"],
+    ["ra-fin", "s03"], ["ra-fin", "s04"], ["ra-fin", "s05"], ["ra-fin", "s06"],
+    ["rb-gen", "s07"], ["rc-tre", "s08"], ["rc-tre", "s09"],
+    ["slide-s10", "s10"], ["slide-s11", "s11"]
+  ]
+}

@@ -266,6 +266,20 @@ final class Bizproc
             $types[$code] = ['etid' => $etid, 'prefix' => "DT{$etid}_0:",
                 'stages' => array_column($type['stages'] ?? [], 'code'), 'fields' => $fields, 'document_fields' => $documentFields];
         }
+        // поле связи с родителем: {{field:PARENT_ID_<КОД>}} → PARENT_ID_<entityTypeId родителя>
+        foreach ($types as $code => $type) {
+            $parents = $live !== null ? ($live['smart_processes'][$code]['parents'] ?? [])
+                : ($spec['smart_processes'][$code]['parents'] ?? []);
+            foreach (array_keys($parents ?? []) as $parent) {
+                if (!isset($types[$parent])) {
+                    continue;
+                }
+                $name = PortalModel::PARENT_FIELD_PREFIX . $types[$parent]['etid'];
+                $types[$code]['fields'][PortalModel::PARENT_FIELD_PREFIX . $parent] = $name;
+                $types[$code]['document_fields'][$name] ??= ['Name' => $spec['smart_processes'][$parent]['title'] ?? $parent,
+                    'Type' => self::BP_TYPES['crm'], 'Multiple' => false];   // ядро: UF:crm без «(текст)»
+            }
+        }
         if (!isset($types[$process])) {
             throw new PortalException("смарт-процесса {$process} ещё нет на портале");
         }

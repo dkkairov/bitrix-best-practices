@@ -125,7 +125,7 @@ foreach ($types as $code => $type) {
             foreach ($sections as $section) {
                 $names = $hidden = [];
                 foreach ((array) ($section['elements'] ?? []) as $element) {
-                    $name = (string) ($element['name'] ?? '');
+                    $name = portal_parent_code((string) ($element['name'] ?? ''), $codeByEntityTypeId);
                     $name = str_starts_with($name, $ufPrefix) ? substr($name, strlen($ufPrefix)) : $name;
                     $names[] = $name;
                     // optionFlags: 1 — «показывать всегда», 0 или нет флага — пустое скрыто в просмотре
@@ -154,7 +154,7 @@ foreach ($types as $code => $type) {
                 }
                 $groups = array_column($config['groups'], 'phaseGroupTypeId');
                 if (in_array(\Bitrix\Crm\Attribute\FieldAttributePhaseGroupType::ALL, array_map('intval', $groups), true)) {
-                    $requiredSystem[] = (string) $name;
+                    $requiredSystem[] = portal_parent_code((string) $name, $codeByEntityTypeId);
                 } else {
                     $state['unmanaged'][] = "{$code}: поле {$name} обязательно только на части стадий — CLI это не ведёт";
                 }
@@ -163,6 +163,23 @@ foreach ($types as $code => $type) {
     }
     sort($requiredSystem);
 
+    // связи с родителями из спецификации («Связи → Привязка к элементам CRM»); штатные (predefined) — не наши
+    $parents = [];
+    foreach (\Bitrix\Crm\Service\Container::getInstance()->getRelationManager()->getParentRelations($factory->getEntityTypeId())
+             as $relation) {
+        $settings = $relation->getSettings();
+        if ($settings->isPredefined() || !$settings->isBinding()) {
+            continue;
+        }
+        $parent = $codeByEntityTypeId[$relation->getParentEntityTypeId()] ?? null;
+        if ($parent === null) {
+            $state['unmanaged'][] = "{$code}: связь с типом {$relation->getParentEntityTypeId()} не из спецификации — CLI её не ведёт";
+            continue;
+        }
+        $parents[$parent] = ['children_tab' => $settings->isChildrenListEnabled()];
+    }
+    ksort($parents);
+
     $section = $sectionById[(int) $type->getCustomSectionId()] ?? null;
     if ($section !== null) {
         $state['sections'][$section]['types'][] = $code;
@@ -170,7 +187,7 @@ foreach ($types as $code => $type) {
 
     $state['smart_processes'][$code] = ['title' => (string) $type->getTitle(), 'features' => $features,
         'stages' => $stages, 'fields' => $fields, 'card' => $card, 'required_system' => $requiredSystem,
-        'section' => $section,
+        'section' => $section, 'parents' => $parents,
         // служебное: ID для снимка сборщика шаблонов (src/Bizproc.php), в спецификацию не выгружается
         'ids' => ['entity_type_id' => (int) $type->getEntityTypeId(), 'type_id' => (int) $type->getId(),
             'stage_prefix' => $category ? portal_stage_prefix($factory, $category->getId()) : '']];

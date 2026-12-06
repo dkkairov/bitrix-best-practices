@@ -77,12 +77,13 @@ smart_processes:                  # по символьному коду тип�
       - {code: PAID, name: Оплачено, color: "#00AA00"}
       - {code: SUCCESS, name: Успех, semantics: success}
       - {code: FAIL, name: Провал, semantics: fail}
+    parents:                      # «Связи → Привязка к элементам CRM»: поле связи — PARENT_ID_<КОД родителя>
+      D16_PROJECTS: {children_tab: false}   # children_tab — вкладка элементов в карточке родителя
     fields:                       # код → UF_CRM_<ID типа>_<код>
-      PROJECT: {label: Проект, type: crm, required: true, link: [D16_PROJECTS]}
       INVOICE: {label: Счёт, type: file, required: true}
-    required_system: [OPPORTUNITY_WITH_CURRENCY]   # системные поля, обязательные на всех стадиях
+    required_system: [OPPORTUNITY_WITH_CURRENCY, PARENT_ID_D16_PROJECTS]   # системные поля, обязательные на всех стадиях
     card:                         # общая карточка (scope C): блоки и поля по порядку
-      - {block: initiator, title: Инициатор, fields: [TITLE, PROJECT, OPPORTUNITY_WITH_CURRENCY, INVOICE]}
+      - {block: initiator, title: Инициатор, fields: [TITLE, PARENT_ID_D16_PROJECTS, OPPORTUNITY_WITH_CURRENCY, INVOICE]}
         # поля — «показывать всегда»; hidden_when_empty: [КОД] — скрывать пустое в просмотре
 sections:                         # цифровые рабочие места: код = адрес раздела /page/<код>/
   finansy: {title: Финансы, types: [D16_PAYMENTS]}   # нет раздела sections — места не трогаются
@@ -117,6 +118,16 @@ modules:                          # только d16.*; строки (true → Y
 Поля портала не из спецификации не удаляются — замечание. Удалить поле — явно: `КОД: delete` вместо описания;
 `apply` удаляет только пустое поле (есть данные — отказ с числом элементов). Когда поле удалено везде,
 пометку можно убрать.
+
+**Связи** (`parents`). Родная связь типов из настроек типа («Связи → Привязка к элементам CRM»): у дочернего
+типа появляется поле `PARENT_ID_<entityTypeId родителя>`. В спецификации оно — `PARENT_ID_<КОД родителя>`
+везде: в карточке, `required_system`, шаблонах БП (`{{field:PARENT_ID_D16_PROJECTS}}`, название —
+`{=Document:{{field:PARENT_ID_D16_PROJECTS}} > printable}`: «(текст)» у поля связи ядро не даёт) и опциях
+модулей (`{{field:D16_PAYMENTS/PARENT_ID_D16_PROJECTS}}`). Связи нет — `plan` добавит её до карточки; флаг
+вкладки — по спецификации. Связь портала не из спецификации не снимается (у поля связи данные) — замечание;
+штатные связи (документы) не в счёт. Не задан `parents` — связи типа не ведутся. Связь вместо поля `crm`:
+одна точка правды, родной вид в карточке и родительские поля в роботах; переход — данные копией в
+`PARENT_ID_…`, затем `КОД: delete` у старого поля.
 
 **Карточка.** Поле — свой код из `fields` или штатное имя редактора (`TITLE`, `ASSIGNED_BY_ID`,
 `OPPORTUNITY_WITH_CURRENCY`…). Задана — переписывается целиком, личные настройки карточки у сотрудников

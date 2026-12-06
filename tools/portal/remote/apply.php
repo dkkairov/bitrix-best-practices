@@ -162,17 +162,21 @@ function portal_apply_op(array $op, int $adminId): true|string
             $factory = portal_factory($op['process']);
             $scope = \Bitrix\Crm\Attribute\FieldAttributeManager::getEntityScopeByCategory(portal_category($factory)->getId());
             $required = \Bitrix\Crm\Attribute\FieldAttributeType::REQUIRED;
-            foreach ($op['remove'] as $name) {
+            foreach (array_map('portal_parent_field', $op['remove']) as $name) {
                 \Bitrix\Crm\Attribute\FieldAttributeManager::removeEntityConfiguration($required, $name,
                     $factory->getEntityTypeId(), $scope);
             }
-            foreach ($op['add'] as $name) {
+            foreach (array_map('portal_parent_field', $op['add']) as $name) {
                 \Bitrix\Crm\Attribute\FieldAttributeManager::saveEntityConfiguration(['typeId' => $required,
                     'groups' => [['phaseGroupTypeId' => \Bitrix\Crm\Attribute\FieldAttributePhaseGroupType::ALL]]],
                     $name, $factory->getEntityTypeId(), $scope);
             }
             \Bitrix\Crm\Attribute\FieldAttributeManager::invalidateRuntimeCache($factory->getEntityTypeId(), $scope);
             return true;
+
+        case 'relation.bind':
+        case 'relation.update':
+            return portal_relation_set($op);
 
         case 'section.create':
         case 'section.update':
@@ -311,6 +315,20 @@ function portal_enum_save(int $fieldId, array $op): true|string
         ? true : "{$op['process']}.{$op['code']}: значения списка: " . portal_errors(null);
 }
 
+/** Связь типа с родителем: «Связи → Привязка к элементам CRM» в настройках типа. */
+function portal_relation_set(array $op): true|string
+{
+    $identifier = new \Bitrix\Crm\RelationIdentifier((int) portal_type($op['code'])->getEntityTypeId(),
+        (int) portal_type($op['process'])->getEntityTypeId());
+    $settings = (new \Bitrix\Crm\Relation\Settings())->setRelationType(\Bitrix\Crm\Relation\RelationType::BINDING)
+        ->setIsChildrenListEnabled((bool) $op['children_tab']);
+    $manager = \Bitrix\Crm\Service\Container::getInstance()->getRelationManager();
+    $relation = new \Bitrix\Crm\Relation($identifier, $settings);
+    $result = $op['op'] === 'relation.bind' ? $manager->bindTypes($relation) : $manager->updateTypesBinding($relation);
+    return $result->isSuccess() ? true
+        : "{$op['process']} → {$op['code']}: " . implode('; ', $result->getErrorMessages());
+}
+
 function portal_card_set(array $op, int $adminId): true|string
 {
     $type = portal_type($op['process']);
@@ -337,7 +355,7 @@ function portal_card_set(array $op, int $adminId): true|string
     foreach ($op['blocks'] as $block) {
         $elements = [];
         foreach ($block['fields'] as $field) {
-            $name = $own[$field] ?? $field;
+            $name = $own[$field] ?? portal_parent_field($field);
             // optionFlags "1" — «показывать всегда»; "0" — пустое поле скрыто в режиме просмотра
             $element = ['name' => $name, 'optionFlags' => in_array($field, $block['hidden_when_empty'], true) ? '0' : '1'];
             if (isset($options[$name])) {

@@ -97,6 +97,24 @@ function portal_type(string $code): \Bitrix\Main\ORM\Objectify\EntityObject
         ?: portal_fail("нет смарт-процесса с кодом {$code}");
 }
 
+/** PARENT_ID_<КОД родителя> (спецификация) → PARENT_ID_<entityTypeId> (портал); прочие имена — как есть. */
+function portal_parent_field(string $name): string
+{
+    if (preg_match('/^PARENT_ID_([A-Z][A-Z0-9_]*)$/', $name, $m)) {
+        return 'PARENT_ID_' . portal_type($m[1])->getEntityTypeId();
+    }
+    return $name;
+}
+
+/** PARENT_ID_<entityTypeId> (портал) → PARENT_ID_<КОД родителя>, если родитель — тип спецификации. */
+function portal_parent_code(string $name, array $codeByEntityTypeId): string
+{
+    if (preg_match('/^PARENT_ID_(\d+)$/', $name, $m) && isset($codeByEntityTypeId[(int) $m[1]])) {
+        return 'PARENT_ID_' . $codeByEntityTypeId[(int) $m[1]];
+    }
+    return $name;
+}
+
 function portal_factory(string $code): \Bitrix\Crm\Service\Factory
 {
     return \Bitrix\Crm\Service\Container::getInstance()->getFactory((int) portal_type($code)->getEntityTypeId())

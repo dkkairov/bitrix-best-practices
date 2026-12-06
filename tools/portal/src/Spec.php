@@ -98,6 +98,7 @@ final class Spec
             $out['smart_processes'][$code] = $this->type($type, "smart_processes.{$code}");
         }
         // null — места типов не задаются (как на портале); {} — все типы спецификации в CRM
+        $this->checkParents($out['smart_processes']);
         $out['sections'] = array_key_exists('sections', $raw) ? $this->sections($raw['sections'], $out['smart_processes']) : null;
         $out['crm_roles'] = [];
         foreach ($this->codeMap($raw['crm_roles'] ?? [], 'crm_roles') as $code => $role) {
@@ -155,9 +156,9 @@ final class Spec
         if (!is_array($raw)) {
             $this->error($path, 'ожидается объект {title, features, stages, fields, card}');
             return ['title' => '', 'features' => [], 'stages' => null, 'fields' => [], 'card' => null, 'required_system' => null,
-                'remove_fields' => []];
+                'remove_fields' => [], 'parents' => null];
         }
-        $this->unknownKeys($raw, ['title', 'features', 'stages', 'fields', 'card', 'required_system'], $path);
+        $this->unknownKeys($raw, ['title', 'features', 'stages', 'fields', 'card', 'required_system', 'parents'], $path);
         $features = [];
         foreach ((array) ($raw['features'] ?? []) as $key => $value) {
             if (!isset(PortalModel::FEATURES[$key])) {
@@ -195,9 +196,64 @@ final class Spec
         $card = array_key_exists('card', $raw) ? $this->card($raw['card'], "{$path}.card") : null;
         $required = array_key_exists('required_system', $raw)
             ? $this->requiredSystem($raw['required_system'], "{$path}.required_system") : null;
+        $parents = array_key_exists('parents', $raw) ? $this->parents($raw['parents'], "{$path}.parents") : null;
         return ['title' => $this->text($raw['title'] ?? null, "{$path}.title"), 'features' => $features,
             'stages' => $stages, 'fields' => $fields, 'card' => $card, 'required_system' => $required,
-            'remove_fields' => $remove];
+            'remove_fields' => $remove, 'parents' => $parents];
+    }
+
+    /**
+     * Связи с родителями (настройки типа → «Связи → Привязка к элементам CRM»): код родителя → {children_tab}.
+     * children_tab — список элементов этого типа вкладкой в карточке родителя. Поле связи — PARENT_ID_<КОД>.
+     */
+    private function parents(mixed $raw, string $path): array
+    {
+        $out = [];
+        foreach ($this->codeMap($raw, $path) as $code => $relation) {
+            $relation ??= [];
+            if (!is_array($relation) || ($relation && array_is_list($relation))) {
+                $this->error("{$path}.{$code}", 'ожидается объект {children_tab}');
+                continue;
+            }
+            $this->unknownKeys($relation, ['children_tab'], "{$path}.{$code}");
+            $tab = $relation['children_tab'] ?? false;
+            if (!is_bool($tab)) {
+                $this->error("{$path}.{$code}.children_tab", 'ожидается true или false');
+                $tab = false;
+            }
+            $out[$code] = ['children_tab' => $tab];
+        }
+        ksort($out);
+        return $out;
+    }
+
+    /** Родители — типы спецификации; PARENT_ID_<КОД> в карточке и required_system — только объявленного родителя. */
+    private function checkParents(array $types): void
+    {
+        foreach ($types as $code => $type) {
+            $path = "smart_processes.{$code}";
+            foreach (array_keys($type['parents'] ?? []) as $parent) {
+                if (!isset($types[$parent]) || $parent === $code) {
+                    $this->error("{$path}.parents.{$parent}", 'нет такого смарт-процесса в спецификации');
+                }
+            }
+            $names = array_merge($type['required_system'] ?? [], ...array_map(fn ($b) => $b['fields'], $type['card'] ?? []));
+            foreach (array_unique($names) as $name) {
+                if ($problem = self::parentFieldProblem($name, $code, $types)) {
+                    $this->error($path, "{$name} — {$problem}");
+                }
+            }
+        }
+    }
+
+    /** PARENT_ID_<КОД> у типа: null — не поле связи или связь объявлена; иначе — что не так. */
+    private static function parentFieldProblem(string $name, string $code, array $types): ?string
+    {
+        if (!str_starts_with($name, PortalModel::PARENT_FIELD_PREFIX)) {
+            return null;
+        }
+        $parent = substr($name, strlen(PortalModel::PARENT_FIELD_PREFIX));
+        return isset($types[$code]['parents'][$parent]) ? null : "{$parent} не родитель {$code} (parents)";
     }
 
     /** Системные поля, обязательные на всех стадиях (имя поля карточки: OPPORTUNITY_WITH_CURRENCY, не OPPORTUNITY). */
@@ -680,6 +736,9 @@ final class Spec
         if (!isset($types[$type])) {
             return 'нет такого смарт-процесса в спецификации';
         }
+        if ($kind === 'field' && str_starts_with($code, PortalModel::PARENT_FIELD_PREFIX)) {
+            return self::parentFieldProblem($code, $type, $types);
+        }
         if ($kind === 'stage') {
             return in_array($code, array_column((array) $types[$type]['stages'], 'code'), true) ? null
                 : "у {$type} нет стадии {$code} в спецификации";
@@ -712,6 +771,14 @@ final class Spec
                 }
                 return $open . $ids['stage_prefix'] . $field . $close;
             }
+            if (str_starts_with((string) $field, PortalModel::PARENT_FIELD_PREFIX)) {
+                $parent = substr((string) $field, strlen(PortalModel::PARENT_FIELD_PREFIX));
+                $parentIds = $live['smart_processes'][$parent]['ids'] ?? null;
+                if ($parentIds === null || !isset($live['smart_processes'][$code]['parents'][$parent])) {
+                    throw new PortalException("связи {$code} → {$parent} ещё нет на портале");
+                }
+                return $open . PortalModel::PARENT_FIELD_PREFIX . $parentIds['entity_type_id'] . $close;
+            }
             if (!isset($live['smart_processes'][$code]['fields'][$field])) {
                 throw new PortalException("поля {$code}/{$field} ещё нет на портале");
             }
@@ -734,7 +801,7 @@ final class Spec
             }
         }
         foreach ($doc['smart_processes'] ?? [] as $code => $type) {
-            foreach (['stages', 'card', 'required_system'] as $key) {
+            foreach (['stages', 'card', 'required_system', 'parents'] as $key) {
                 if (($type[$key] ?? null) === null) {
                     unset($doc['smart_processes'][$code][$key]);
                 }
@@ -833,6 +900,9 @@ final class Spec
             }
             foreach (array_keys($type['fields']) as $field) {
                 unset($state['smart_processes'][$code]['fields'][$field]['settings']);
+            }
+            if (empty($type['parents'])) {
+                $state['smart_processes'][$code]['parents'] = null;
             }
         }
         foreach ($state['modules'] as $module => $info) {

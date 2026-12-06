@@ -46,6 +46,9 @@ final class PortalModel
     /** Значение поля в спецификации, которое значит «удалить поле с портала» (поле без данных). */
     public const FIELD_DELETE = 'delete';
 
+    /** Поле связи с родителем («Связи → Привязка к элементам CRM»): PARENT_ID_<КОД родителя>, на портале — PARENT_ID_<entityTypeId>. */
+    public const PARENT_FIELD_PREFIX = 'PARENT_ID_';
+
     /** Уровни доступа роли CRM по возрастанию; на портале — константы BX_CRM_PERM_*. */
     public const LEVELS = ['none', 'self', 'department', 'subdepartments', 'open', 'all'];
 

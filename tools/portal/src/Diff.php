@@ -62,6 +62,9 @@ final class Diff
                 $this->stages($code, $type['stages'], $live['stages'] ?? []);
             }
             $this->fields($code, $type['fields'], $live['fields'], $desired, $actual, $type['remove_fields'] ?? []);
+            if ($type['parents'] !== null) {
+                $this->parents($code, $type['parents'], $live['parents'] ?? []);   // до карточки: поле связи — из связи
+            }
             if ($type['card'] !== null && $type['card'] !== $live['card']) {
                 $cards[] = ['op' => 'card.set', 'process' => $code, 'blocks' => $type['card']];
             }
@@ -135,7 +138,7 @@ final class Diff
         if ($have === null) {
             $this->ops[] = ['op' => 'type.create', 'code' => $code, 'title' => $want['title'], 'features' => $want['features']];
             return ['title' => $want['title'], 'features' => $want['features'], 'fields' => [], 'card' => null,
-                'required_system' => [],
+                'required_system' => [], 'parents' => [],
                 'stages' => array_map(fn ($c) => ['code' => $c, 'name' => '', 'semantics' => match ($c) {
                     'SUCCESS' => 'success', 'FAIL' => 'fail', default => 'process'}, 'items' => 0], PortalModel::DEFAULT_STAGES)];
         }
@@ -369,6 +372,22 @@ final class Diff
         }
     }
 
+    /** Связи с родителями: недостающие — привязать, флаг вкладки — по спецификации; лишние не снимаем (поле связи с данными). */
+    private function parents(string $code, array $want, array $have): void
+    {
+        foreach ($want as $parent => $relation) {
+            if (!isset($have[$parent])) {
+                $this->ops[] = ['op' => 'relation.bind', 'process' => $code, 'code' => $parent] + $relation;
+            } elseif ($have[$parent] !== $relation) {
+                $this->ops[] = ['op' => 'relation.update', 'process' => $code, 'code' => $parent] + $relation
+                    + ['was' => $have[$parent]];
+            }
+        }
+        foreach (array_diff_key($have, $want) as $parent => $relation) {
+            $this->notes[] = "{$code}: связь с {$parent} не из спецификации (не снимаю)";
+        }
+    }
+
     private function module(string $module, array $options, ?array $have, array $actual): void
     {
         if ($have === null || !$have['installed']) {
@@ -403,6 +422,10 @@ final class Diff
             'currency.format' => "~ валюта {$op['code']}: формат суммы " . implode(', ', array_map(
                 fn ($lid) => "{$lid} «{$was[$lid]}» → «{$op['formats'][$lid]}»", array_keys($op['formats']))),
             'group.create' => "+ группа {$op['code']} «{$op['name']}»",
+            'relation.bind' => "+ связь: {$op['process']} привязывается к {$op['code']} (поле " . PortalModel::PARENT_FIELD_PREFIX
+                . "{$op['code']}; вкладка в карточке {$op['code']} — " . ($op['children_tab'] ? 'да' : 'нет') . ')',
+            'relation.update' => "~ связь {$op['process']} → {$op['code']}: вкладка в карточке {$op['code']} — "
+                . ($op['children_tab'] ? 'да' : 'нет') . ' (было ' . ($was['children_tab'] ? 'да' : 'нет') . ')',
             'group.update' => "~ группа {$op['code']}: «{$was['name']}» → «{$op['name']}»",
             'type.create' => "+ смарт-процесс {$op['code']} «{$op['title']}»" . self::features($op['features']),
             'type.update' => "~ смарт-процесс {$op['code']}"

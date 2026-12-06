@@ -163,6 +163,22 @@ foreach ($types as $code => $type) {
     }
     sort($requiredSystem);
 
+    // поля карточки канбана: общая настройка «для всех»; null — не задана (у всех поля по умолчанию)
+    $kanban = null;
+    $kanbanPersonal = 0;
+    if ($category) {
+        $option = portal_kanban_option($factory);
+        $value = \CUserOptions::GetOption('crm', $option . '_common', null, 0);
+        if (is_array($value) && $value) {
+            $kanban = [];
+            foreach (array_keys($value) as $name) {
+                $name = portal_parent_code((string) $name, $codeByEntityTypeId);
+                $kanban[] = str_starts_with($name, $ufPrefix) ? substr($name, strlen($ufPrefix)) : $name;
+            }
+        }
+        $kanbanPersonal = portal_kanban_personal($option);
+    }
+
     // связи с родителями из спецификации («Связи → Привязка к элементам CRM»); штатные (predefined) — не наши
     $parents = [];
     foreach (\Bitrix\Crm\Service\Container::getInstance()->getRelationManager()->getParentRelations($factory->getEntityTypeId())
@@ -187,7 +203,7 @@ foreach ($types as $code => $type) {
 
     $state['smart_processes'][$code] = ['title' => (string) $type->getTitle(), 'features' => $features,
         'stages' => $stages, 'fields' => $fields, 'card' => $card, 'required_system' => $requiredSystem,
-        'section' => $section, 'parents' => $parents,
+        'section' => $section, 'parents' => $parents, 'kanban' => $kanban, 'kanban_personal' => $kanbanPersonal,
         // служебное: ID для снимка сборщика шаблонов (src/Bizproc.php), в спецификацию не выгружается
         'ids' => ['entity_type_id' => (int) $type->getEntityTypeId(), 'type_id' => (int) $type->getId(),
             'stage_prefix' => $category ? portal_stage_prefix($factory, $category->getId()) : '']];

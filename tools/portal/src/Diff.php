@@ -74,6 +74,12 @@ final class Diff
                     'add' => array_values(array_diff($type['required_system'], $have)),
                     'remove' => array_values(array_diff($have, $type['required_system']))];
             }
+            // канбан: общая настройка; личные настройки сотрудников её перекрывают — apply их сбрасывает
+            $personal = (int) ($live['kanban_personal'] ?? 0);
+            if ($type['kanban'] !== null && ($type['kanban'] !== ($live['kanban'] ?? null) || $personal > 0)) {
+                $cards[] = ['op' => 'kanban.set', 'process' => $code, 'fields' => $type['kanban'], 'personal' => $personal,
+                    'was' => $live['kanban'] ?? null];
+            }
         }
         array_push($this->ops, ...$cards);
         // Места типов — до ролей: перенос типа в рабочее место сбрасывает его права в ролях CRM
@@ -138,7 +144,7 @@ final class Diff
         if ($have === null) {
             $this->ops[] = ['op' => 'type.create', 'code' => $code, 'title' => $want['title'], 'features' => $want['features']];
             return ['title' => $want['title'], 'features' => $want['features'], 'fields' => [], 'card' => null,
-                'required_system' => [], 'parents' => [],
+                'required_system' => [], 'parents' => [], 'kanban' => null,
                 'stages' => array_map(fn ($c) => ['code' => $c, 'name' => '', 'semantics' => match ($c) {
                     'SUCCESS' => 'success', 'FAIL' => 'fail', default => 'process'}, 'items' => 0], PortalModel::DEFAULT_STAGES)];
         }
@@ -422,6 +428,9 @@ final class Diff
             'currency.format' => "~ валюта {$op['code']}: формат суммы " . implode(', ', array_map(
                 fn ($lid) => "{$lid} «{$was[$lid]}» → «{$op['formats'][$lid]}»", array_keys($op['formats']))),
             'group.create' => "+ группа {$op['code']} «{$op['name']}»",
+            'kanban.set' => "~ {$op['process']}: карточка канбана — " . implode(', ', $op['fields']) . ' (было '
+                . ($op['was'] === null ? 'по умолчанию' : implode(', ', $op['was'])) . ')'
+                . ($op['personal'] ? "; личные настройки канбана у {$op['personal']} сотрудников сбрасываются" : ''),
             'relation.bind' => "+ связь: {$op['process']} привязывается к {$op['code']} (поле " . PortalModel::PARENT_FIELD_PREFIX
                 . "{$op['code']}; вкладка в карточке {$op['code']} — " . ($op['children_tab'] ? 'да' : 'нет') . ')',
             'relation.update' => "~ связь {$op['process']} → {$op['code']}: вкладка в карточке {$op['code']} — "

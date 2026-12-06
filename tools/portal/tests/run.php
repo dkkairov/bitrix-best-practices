@@ -99,7 +99,7 @@ function portalFromSpec(array $spec): array
         $state['smart_processes'][$code] = ['title' => $type['title'], 'features' => $type['features'],
             'stages' => $stages, 'fields' => $fields, 'card' => $type['card'],
             'required_system' => $type['required_system'] ?? [], 'section' => $placement[$code] ?? null,
-            'parents' => $type['parents'] ?? []];
+            'parents' => $type['parents'] ?? [], 'kanban' => $type['kanban'] ?? null, 'kanban_personal' => 0];
     }
     foreach ($spec['modules'] as $module => $options) {
         $state['modules'][$module] = ['installed' => true, 'options' => $options];

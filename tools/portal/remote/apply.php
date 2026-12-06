@@ -174,6 +174,9 @@ function portal_apply_op(array $op, int $adminId): true|string
             \Bitrix\Crm\Attribute\FieldAttributeManager::invalidateRuntimeCache($factory->getEntityTypeId(), $scope);
             return true;
 
+        case 'kanban.set':
+            return portal_kanban_set($op);
+
         case 'relation.bind':
         case 'relation.update':
             return portal_relation_set($op);
@@ -313,6 +316,45 @@ function portal_enum_save(int $fieldId, array $op): true|string
     }
     return (new \CUserFieldEnum())->SetEnumValues($fieldId, $values)
         ? true : "{$op['process']}.{$op['code']}: значения списка: " . portal_errors(null);
+}
+
+/**
+ * Поля карточки канбана — общая настройка (пользователь 0, имя с _common), как «для всех» в интерфейсе; личные
+ * настройки сотрудников этого канбана удаляются (иначе перекрыли бы общую). Подпись поля — прежняя, иначе из окна
+ * настройки канбана, подпись своего поля, название родителя или штатная подпись типа.
+ */
+function portal_kanban_set(array $op): true|string
+{
+    global $DB, $CACHE_MANAGER;
+    $type = portal_type($op['process']);
+    $factory = portal_factory($op['process']);
+    $option = portal_kanban_option($factory);
+    $was = \CUserOptions::GetOption('crm', $option . '_common', [], 0);
+    $was = is_array($was) ? $was : [];
+    $labels = [];
+    $rs = \CUserTypeEntity::GetList([], ['ENTITY_ID' => $factory->getUserFieldEntityId(), 'LANG' => 'ru']);
+    while ($uf = $rs->Fetch()) {
+        $labels[(string) $uf['FIELD_NAME']] = (string) $uf['EDIT_FORM_LABEL'];
+    }
+    // подписи — как в окне настройки канбана (getPopupFields): «Сумма и валюта», «Последняя активность»…
+    $popup = [];
+    $entity = \Bitrix\Crm\Kanban\Entity::getInstance(\CCrmOwnerType::ResolveName($factory->getEntityTypeId()));
+    foreach ($entity ? $entity->getPopupFields('view') : [] as $popupField) {
+        $popup[(string) $popupField['NAME']] = (string) $popupField['LABEL'];
+    }
+    $fields = [];
+    foreach ($op['fields'] as $field) {
+        $name = portal_parent_field(isset($labels['UF_CRM_' . $type->getId() . '_' . $field])
+            ? 'UF_CRM_' . $type->getId() . '_' . $field : $field);
+        $parent = preg_match('/^PARENT_ID_(\d+)$/', $name, $m)
+            ? \Bitrix\Crm\Service\Container::getInstance()->getTypeByEntityTypeId((int) $m[1])?->getTitle() : null;
+        $fields[$name] = (string) ($was[$name] ?? $popup[$name] ?? $labels[$name] ?? $parent ?? $factory->getFieldCaption($name));
+    }
+    $DB->Query("DELETE FROM b_user_option WHERE CATEGORY = 'crm' AND USER_ID > 0 AND NAME IN ('" . $DB->ForSql($option)
+        . "', '" . $DB->ForSql($option . '_common') . "')");
+    $CACHE_MANAGER->cleanDir('user_option');
+    return \CUserOptions::SetOption('crm', $option . '_common', $fields, true)
+        ? true : "{$op['process']}: карточка канбана не записана";
 }
 
 /** Связь типа с родителем: «Связи → Привязка к элементам CRM» в настройках типа. */

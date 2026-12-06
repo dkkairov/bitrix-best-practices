@@ -156,9 +156,10 @@ final class Spec
         if (!is_array($raw)) {
             $this->error($path, 'ожидается объект {title, features, stages, fields, card}');
             return ['title' => '', 'features' => [], 'stages' => null, 'fields' => [], 'card' => null, 'required_system' => null,
-                'remove_fields' => [], 'parents' => null];
+                'remove_fields' => [], 'parents' => null, 'kanban' => null];
         }
-        $this->unknownKeys($raw, ['title', 'features', 'stages', 'fields', 'card', 'required_system', 'parents'], $path);
+        $this->unknownKeys($raw, ['title', 'features', 'stages', 'fields', 'card', 'required_system', 'parents', 'kanban'],
+            $path);
         $features = [];
         foreach ((array) ($raw['features'] ?? []) as $key => $value) {
             if (!isset(PortalModel::FEATURES[$key])) {
@@ -197,9 +198,30 @@ final class Spec
         $required = array_key_exists('required_system', $raw)
             ? $this->requiredSystem($raw['required_system'], "{$path}.required_system") : null;
         $parents = array_key_exists('parents', $raw) ? $this->parents($raw['parents'], "{$path}.parents") : null;
+        $kanban = array_key_exists('kanban', $raw) ? $this->kanban($raw['kanban'], "{$path}.kanban") : null;
         return ['title' => $this->text($raw['title'] ?? null, "{$path}.title"), 'features' => $features,
             'stages' => $stages, 'fields' => $fields, 'card' => $card, 'required_system' => $required,
-            'remove_fields' => $remove, 'parents' => $parents];
+            'remove_fields' => $remove, 'parents' => $parents, 'kanban' => $kanban];
+    }
+
+    /** Поля карточки канбана по порядку (общая настройка «для всех»): свой код, PARENT_ID_<КОД> или штатное имя. */
+    private function kanban(mixed $raw, string $path): array
+    {
+        if (!is_array($raw) || !array_is_list($raw) || !$raw) {
+            $this->error($path, 'ожидается непустой список полей: [TITLE, OPPORTUNITY, …]');
+            return [];
+        }
+        $out = [];
+        foreach ($raw as $i => $field) {
+            if (!is_string($field) || !preg_match('/^[A-Z0-9][A-Z0-9_]*$/', $field)) {
+                $this->error("{$path}[{$i}]", 'код поля: свой (из fields), PARENT_ID_<КОД> или штатный — TITLE, OPPORTUNITY…');
+            } elseif (in_array($field, $out, true)) {
+                $this->error($path, "поле {$field} повторяется");
+            } else {
+                $out[] = $field;
+            }
+        }
+        return $out;
     }
 
     /**
@@ -237,7 +259,8 @@ final class Spec
                     $this->error("{$path}.parents.{$parent}", 'нет такого смарт-процесса в спецификации');
                 }
             }
-            $names = array_merge($type['required_system'] ?? [], ...array_map(fn ($b) => $b['fields'], $type['card'] ?? []));
+            $names = array_merge($type['required_system'] ?? [], $type['kanban'] ?? [],
+                ...array_map(fn ($b) => $b['fields'], $type['card'] ?? []));
             foreach (array_unique($names) as $name) {
                 if ($problem = self::parentFieldProblem($name, $code, $types)) {
                     $this->error($path, "{$name} — {$problem}");
@@ -801,7 +824,7 @@ final class Spec
             }
         }
         foreach ($doc['smart_processes'] ?? [] as $code => $type) {
-            foreach (['stages', 'card', 'required_system', 'parents'] as $key) {
+            foreach (['stages', 'card', 'required_system', 'parents', 'kanban'] as $key) {
                 if (($type[$key] ?? null) === null) {
                     unset($doc['smart_processes'][$code][$key]);
                 }
@@ -904,6 +927,7 @@ final class Spec
             if (empty($type['parents'])) {
                 $state['smart_processes'][$code]['parents'] = null;
             }
+            unset($state['smart_processes'][$code]['kanban_personal']);
         }
         foreach ($state['modules'] as $module => $info) {
             $state['modules'][$module] = $info['options'];

@@ -97,6 +97,22 @@ function portal_type(string $code): \Bitrix\Main\ORM\Objectify\EntityObject
         ?: portal_fail("нет смарт-процесса с кодом {$code}");
 }
 
+/** Опция полей карточки канбана (crm, kanban_select_more_v4_<тип>_<воронка>): общая — с суффиксом _common у пользователя 0. */
+function portal_kanban_option(\Bitrix\Crm\Service\Factory $factory): string
+{
+    return 'kanban_select_more_v4_' . mb_strtolower(\CCrmOwnerType::ResolveName($factory->getEntityTypeId())) . '_'
+        . portal_category($factory)->getId();
+}
+
+/** Личные настройки канбана: сколько сотрудников перекрывают общую (своё имя опции или своя копия _common). */
+function portal_kanban_personal(string $option): int
+{
+    global $DB;
+    $row = $DB->Query("SELECT COUNT(DISTINCT USER_ID) AS CNT FROM b_user_option WHERE CATEGORY = 'crm' AND USER_ID > 0 AND NAME IN ('"
+        . $DB->ForSql($option) . "', '" . $DB->ForSql($option . '_common') . "')")->Fetch();
+    return (int) ($row['CNT'] ?? 0);
+}
+
 /** PARENT_ID_<КОД родителя> (спецификация) → PARENT_ID_<entityTypeId> (портал); прочие имена — как есть. */
 function portal_parent_field(string $name): string
 {

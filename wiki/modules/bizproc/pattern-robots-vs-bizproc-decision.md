@@ -5,12 +5,12 @@ module: bizproc
 edition: both
 status: verified
 provenance: mixed
-verified: "2026-06-19 / Bitrix24 cloud + box; строка про REST — 2026-09-16 / apidocs.bitrix24.ru; типы процессов, лимиты и правила для «при изменении» — 2026-09-22 / курс 57 dev.1c-bitrix.ru"
+verified: "2026-06-19 / Bitrix24 cloud + box; строка про REST — 2026-09-16 / apidocs.bitrix24.ru; типы процессов, лимиты и правила для «при изменении» — 2026-09-22 / курс 57 dev.1c-bitrix.ru; запуск при создании — 2026-12-06 / коробка, практика внедрения"
 tags: [автоматизация, роботы, триггеры, бизнес-процессы]
 sources: ["[[source-course57-basics]]", "[[source-course57-expressions]]", "[[source-course57-actions-crm-disk]]"]
 related: ["[[entity-robots-triggers]]", "[[entity-smart-process]]", "[[pattern-crm-sales-funnel-design]]", "[[entity-bizproc-template-rest-methods]]", "[[concept-bizproc-bpt-format]]", "[[pattern-bizproc-ai-assisted-generation]]", "[[concept-bizproc-engine]]", "[[concept-bizproc-state-machine]]", "[[recipe-bizproc-approval-route]]", "[[recipe-bizproc-request-intake]]", "[[checklist-bizproc-template-review]]"]
 aliases: ["robots-vs-bizproc-decision"]
-updated: "2026-09-22"
+updated: "2026-12-06"
 ---
 
 # Выбор: роботы/триггеры или бизнес-процессы
@@ -69,7 +69,15 @@ updated: "2026-09-22"
    в нём быть не должно — пока он ждёт, документ меняют снова и запускаются новые экземпляры
    ([урок 8445](https://dev.1c-bitrix.ru/learning/course/?COURSE_ID=57&LESSON_ID=8445)). Долгие
    маршруты запускать при создании или вручную.
-5. Смену стадии в БП ставить последним шагом: «Сменить стадию» сразу завершает процесс, «Сменить
+5. Запуск при создании элемента делай шаблоном БП с автозапуском «При добавлении», а не роботом на
+   первой стадии. Робот срабатывает при каждом входе в стадию, в том числе когда элемент вернули на неё.
+   Автозапуск «При добавлении» срабатывает один раз. Где настроить: «Автоматизация» → «Процессы в CRM» →
+   смарт-процесс → список шаблонов → создать шаблон → «Параметры шаблона» → «Автоматически запускать»:
+   при добавлении, при изменении или оба флажка сняты (только ручной запуск). Способов запуска четыре:
+   робот на стадии, автозапуск при создании, автозапуск при изменении, ручной запуск. В «портале как
+   код» это ключ шаблона `autostart: create | update | create_update | none`
+   ([tools/portal](../../../tools/portal/README.md)). Практика коробки Tasqaz, 2026-12-06.
+6. Смену стадии в БП ставить последним шагом: «Сменить стадию» сразу завершает процесс, «Сменить
    воронку» останавливает все процессы элемента
    ([урок 9011](https://dev.1c-bitrix.ru/learning/course/?COURSE_ID=57&LESSON_ID=9011),
    [урок 20826](https://dev.1c-bitrix.ru/learning/course/?COURSE_ID=57&LESSON_ID=20826)).

@@ -282,7 +282,8 @@ function cmd_items(array $args, array $opts): int
             . "После «да» человека: items … --confirm={$fingerprint}" . PHP_EOL;
         return is_string($confirm) ? 1 : 2;
     }
-    $result = $transport->run('items', $input + ['mode' => 'write', 'ops' => $plan['ops']]);
+    $result = $transport->run('items', $input + ['mode' => 'write', 'ops' => $plan['ops'],
+        'skip_required' => isset($opts['skip-required'])]);
     echo "Записано: {$result['done']}" . PHP_EOL;
     if (isset($result['failed'])) {
         echo "  ✗ строка плана {$result['failed']['index']}: {$result['failed']['message']}" . PHP_EOL;

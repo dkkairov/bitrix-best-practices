@@ -106,3 +106,49 @@ test('Импорт: поле-привязка — название ищется 
     assertTrue(str_contains($errors, '«Связь» — в TEST_CATEGORIES 2 элемента'), $errors);
     assertTrue(str_contains($errors, '«Нет такой» — нет в TEST_CATEGORIES'), $errors);
 });
+
+/** Проекты: дата, деньги, множественный список. */
+function projectType(): array
+{
+    $f = fn (string $type, bool $multiple = false, array $items = []) => ['label' => 'x', 'type' => $type, 'required' => false,
+        'multiple' => $multiple, 'settings' => []] + ($items ? ['items' => $items] : []);
+    return ['fields' => [
+        'DEADLINE' => $f('date'),
+        'AMOUNT' => $f('money'),
+        'EXECUTOR' => $f('enumeration', true, [['code' => 'ESK', 'value' => 'ЭСК'], ['code' => 'VAST', 'value' => 'Vast']]),
+        'PM' => $f('employee'),
+        'TAGS' => $f('string', true),
+    ]];
+}
+
+test('Импорт: дата — к Y-m-d, деньги — «сумма|ВАЛЮТА» с копейками, множественный список — коды по порядку списка', function () {
+    $items = Items::normalize([
+        ['TITLE' => 'А', 'DEADLINE' => '31.12.2027', 'AMOUNT' => '5 537 299 797|KZT', 'EXECUTOR' => 'Vast; ЭСК'],
+        ['TITLE' => 'Б', 'DEADLINE' => '2026-12-31', 'AMOUNT' => '4130421908.2799993|kzt', 'EXECUTOR' => 'ESK'],
+        ['TITLE' => 'В', 'DEADLINE' => '', 'AMOUNT' => '', 'EXECUTOR' => ''],
+    ], projectType(), ['TITLE'], 'T');
+    assertSame(['TITLE' => 'А', 'DEADLINE' => '2027-12-31', 'AMOUNT' => '5537299797.00|KZT', 'EXECUTOR' => ['ESK', 'VAST']], $items[0]);
+    assertSame(['TITLE' => 'Б', 'DEADLINE' => '2026-12-31', 'AMOUNT' => '4130421908.28|KZT', 'EXECUTOR' => ['ESK']], $items[1]);
+    assertSame(['TITLE' => 'В', 'DEADLINE' => '', 'AMOUNT' => '', 'EXECUTOR' => []], $items[2]);
+});
+
+test('Импорт: неверная дата, деньги без валюты, множественное поле не-список, сотрудник — ошибки', function () {
+    $type = projectType();
+    assertThrows(fn () => Items::normalize([['TITLE' => 'А', 'DEADLINE' => '31.02.2027']], $type, ['TITLE'], 'T'), 'дата');
+    assertThrows(fn () => Items::normalize([['TITLE' => 'А', 'AMOUNT' => '100']], $type, ['TITLE'], 'T'), 'валюта');
+    assertThrows(fn () => Items::normalize([['TITLE' => 'А', 'AMOUNT' => 'сто|KZT']], $type, ['TITLE'], 'T'), 'сумма');
+    assertThrows(fn () => Items::normalize([['TITLE' => 'А', 'TAGS' => 'x']], $type, ['TITLE'], 'T'), 'множественное');
+    assertThrows(fn () => Items::normalize([['TITLE' => 'А', 'PM' => 'x']], $type, ['TITLE'], 'T'), 'тип employee');
+});
+
+test('Импорт: деньги и множественный список с портала — без отличий при повторном запуске', function () {
+    $want = Items::normalize([['TITLE' => 'А', 'AMOUNT' => '100|KZT', 'EXECUTOR' => 'ЭСК;Vast']], projectType(), ['TITLE'], 'T');
+    $live = [['id' => 3, 'TITLE' => 'А', 'AMOUNT' => '100.00|KZT', 'EXECUTOR' => ['ESK', 'VAST']]];
+    assertSame([], Items::plan($want, $live, ['TITLE'], false)['ops']);
+});
+
+test('Импорт: --skip-required доходит до операции ядра (disableCheckRequiredUserFields)', function () {
+    $code = file_get_contents(dirname(__DIR__) . '/remote/items.php');
+    assertTrue(str_contains($code, "portal_input('skip_required'"), 'флаг читается на сервере');
+    assertTrue(str_contains($code, 'disableCheckRequiredUserFields()'), 'и выключает проверку обязательных своих полей');
+});

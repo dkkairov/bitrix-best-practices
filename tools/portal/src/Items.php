@@ -10,8 +10,11 @@ declare(strict_types=1);
  */
 final class Items
 {
-    /** Типы своих полей, которые понимает импорт; crm — привязка к одному типу, в CSV название элемента. */
-    public const TYPES = ['string', 'integer', 'double', 'boolean', 'enumeration', 'crm'];
+    /**
+     * Типы своих полей, которые понимает импорт; crm — привязка к одному типу, в CSV название элемента;
+     * date — ДД.ММ.ГГГГ или ГГГГ-ММ-ДД; money — «сумма|ВАЛЮТА». Множественное — только список: значения через «;».
+     */
+    public const TYPES = ['string', 'integer', 'double', 'boolean', 'date', 'money', 'enumeration', 'crm'];
 
     /** @return array<int, array<string, string>> строки CSV по заголовку; UTF-8, BOM допускается */
     public static function readCsv(string $file): array
@@ -58,6 +61,8 @@ final class Items
             } elseif ($column !== 'TITLE' && !in_array($type['fields'][$column]['type'], self::TYPES, true)) {
                 $errors[] = "столбец {$column}: тип {$type['fields'][$column]['type']} импорт не понимает; допустимы "
                     . implode(', ', self::TYPES);
+            } elseif ($column !== 'TITLE' && $type['fields'][$column]['multiple'] && $type['fields'][$column]['type'] !== 'enumeration') {
+                $errors[] = "столбец {$column}: множественное поле импорт понимает только у списка (enumeration)";
             } elseif ($column !== 'TITLE' && $type['fields'][$column]['type'] === 'crm' && count($type['fields'][$column]['link'] ?? []) !== 1) {
                 $errors[] = "столбец {$column}: импорт понимает привязку к одному типу (link), а здесь "
                     . implode(', ', $type['fields'][$column]['link'] ?? []);
@@ -79,9 +84,14 @@ final class Items
             foreach ($row as $column => $raw) {
                 $raw = trim((string) $raw);
                 $fieldType = $column === 'TITLE' ? 'string' : $type['fields'][$column]['type'];
+                $where = "строка {$line}, {$column}";
                 $item[$column] = match ($fieldType) {
-                    'boolean' => self::flag($raw, "строка {$line}, {$column}", $errors),
-                    'enumeration' => self::enumCode($raw, $type['fields'][$column]['items'], "строка {$line}, {$column}", $errors),
+                    'boolean' => self::flag($raw, $where, $errors),
+                    'date' => self::date($raw, $where, $errors),
+                    'money' => self::money($raw, $where, $errors),
+                    'enumeration' => $type['fields'][$column]['multiple']
+                        ? self::enumCodes($raw, $type['fields'][$column]['items'], $where, $errors)
+                        : self::enumCode($raw, $type['fields'][$column]['items'], $where, $errors),
                     default => $raw,
                 };
             }
@@ -144,7 +154,10 @@ final class Items
                 $ops[] = ['op' => 'create', 'values' => $item];
                 continue;
             }
-            $changed = array_filter($item, fn ($v, $c) => ($have[$c] ?? null) !== $v, ARRAY_FILTER_USE_BOTH);
+            // множественный список — набор кодов: порядок на портале (SORT значений) не отличие
+            $changed = array_filter($item, fn ($v, $c) => is_array($v)
+                ? self::sorted($v) !== self::sorted((array) ($have[$c] ?? []))
+                : ($have[$c] ?? null) !== $v, ARRAY_FILTER_USE_BOTH);
             if (!$changed) {
                 $same++;
             } elseif ($update) {
@@ -161,6 +174,61 @@ final class Items
             $notes[] = "элементов на портале не из файла: {$extra} (не удаляю)";
         }
         return ['ops' => $ops, 'errors' => $errors, 'notes' => $notes, 'same' => $same];
+    }
+
+    /** ДД.ММ.ГГГГ или ГГГГ-ММ-ДД → ГГГГ-ММ-ДД; пусто — пусто. */
+    private static function date(string $raw, string $where, array &$errors): string
+    {
+        if ($raw === '') {
+            return '';
+        }
+        foreach (['d.m.Y', 'Y-m-d'] as $format) {
+            $date = \DateTimeImmutable::createFromFormat('!' . $format, $raw);
+            if ($date && $date->format($format) === $raw) {
+                return $date->format('Y-m-d');
+            }
+        }
+        $errors[] = "{$where}: дата — ДД.ММ.ГГГГ или ГГГГ-ММ-ДД, а здесь «{$raw}»";
+        return '';
+    }
+
+    /**
+     * «5 537 299 797,5|kzt» → «5537299797.50|KZT»: копейки округлены, валюта обязательна (без молчаливого умолчания).
+     * Тот же вид отдаёт чтение с портала — сравнение строк.
+     */
+    public static function money(string $raw, string $where, array &$errors): string
+    {
+        if ($raw === '') {
+            return '';
+        }
+        [$sum, $currency] = array_pad(explode('|', $raw, 2), 2, '');
+        $currency = strtoupper(trim($currency));
+        $sum = str_replace([' ', "\u{00A0}", ','], ['', '', '.'], trim($sum));
+        if (!preg_match('/^[A-Z]{3}$/', $currency)) {
+            $errors[] = "{$where}: деньги — «сумма|ВАЛЮТА», а валюта не указана: «{$raw}»";
+            return '';
+        }
+        if (!is_numeric($sum)) {
+            $errors[] = "{$where}: деньги — сумма не число: «{$raw}»";
+            return '';
+        }
+        return number_format(round((float) $sum, 2), 2, '.', '') . '|' . $currency;
+    }
+
+    /** @return string[] значения через «;» (код или подпись) → коды в порядке списка, без повторов */
+    private static function enumCodes(string $raw, array $items, string $where, array &$errors): array
+    {
+        $codes = [];
+        foreach (array_filter(array_map('trim', explode(';', $raw)), fn ($v) => $v !== '') as $value) {
+            $codes[] = self::enumCode($value, $items, $where, $errors);
+        }
+        return array_values(array_filter(array_column($items, 'code'), fn ($c) => in_array($c, $codes, true)));
+    }
+
+    private static function sorted(array $values): array
+    {
+        sort($values);
+        return $values;
     }
 
     private static function keyOf(array $item, array $key): string

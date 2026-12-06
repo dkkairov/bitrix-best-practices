@@ -1,8 +1,10 @@
 <?php
 // Элементы смарт-процесса по кодам полей (команда items): чтение или запись.
 // Вход: process, fields (коды: TITLE и свои поля), mode = read | write, ops (для write: create/update).
-// Значения: строка; boolean — true/false; enumeration — код значения (XML_ID); crm (привязка к одному типу,
-// links: код поля → код связанного смарт-процесса) — название элемента, ID ищется по нему.
+// Значения: строка; boolean — true/false; enumeration — код значения (XML_ID), у множественного — список кодов;
+// date — ГГГГ-ММ-ДД; money — «1234.50|KZT»; crm (привязка к одному типу, links: код поля → код связанного
+// смарт-процесса) — название элемента, ID ищется по нему. skip_required — не проверять обязательные свои поля
+// (разовая загрузка, где их ещё нечем заполнить; правка в карточке потом потребует заполнить).
 
 $process = (string) portal_input('process', '');
 $factory = portal_factory($process);
@@ -18,7 +20,8 @@ foreach ((array) portal_input('fields', []) as $code) {
     $name = PortalModel::ufName($typeId, $code);
     $uf = \CUserTypeEntity::GetList([], ['ENTITY_ID' => $factory->getUserFieldEntityId(), 'FIELD_NAME' => $name])->Fetch()
         ?: portal_fail("{$process}: нет поля {$code} — сначала apply спецификации");
-    $info = ['name' => $name, 'type' => (string) $uf['USER_TYPE_ID'], 'byCode' => [], 'byId' => []];
+    $info = ['name' => $name, 'type' => (string) $uf['USER_TYPE_ID'], 'multiple' => $uf['MULTIPLE'] === 'Y',
+        'byCode' => [], 'byId' => []];
     if ($info['type'] === 'enumeration') {
         $rs = \CUserFieldEnum::GetList([], ['USER_FIELD_ID' => $uf['ID']]);
         while ($enum = $rs->Fetch()) {
@@ -46,7 +49,16 @@ $read = function (\Bitrix\Crm\Item $item) use ($meta): array {
         $value = $item->get($info['name']);
         $row[$code] = match ($info['type']) {
             'boolean' => (bool) $value,
-            'enumeration' => $info['byId'][(int) $value] ?? null,
+            'enumeration' => $info['multiple']
+                ? array_values(array_filter(array_map(fn ($id) => $info['byId'][(int) $id] ?? null, (array) $value)))
+                : ($info['byId'][(int) $value] ?? null),
+            'date' => $value instanceof \Bitrix\Main\Type\Date ? $value->format('Y-m-d') : '',
+            // «100|KZT» → «100.00|KZT», как в Items::money
+            'money' => (string) $value === '' ? ''
+                : (function (string $v): string {
+                    [$sum, $currency] = array_pad(explode('|', $v, 2), 2, '');
+                    return number_format(round((float) $sum, 2), 2, '.', '') . '|' . $currency;
+                })((string) $value),
             // одно значение: «5» или «T412_5» — ID в конце
             'crm' => preg_match('/(\d+)$/', (string) $value, $m) ? ($info['titleById'][(int) $m[1]] ?? "#{$m[1]}") : '',
             default => $value === null ? '' : (string) $value,
@@ -60,7 +72,11 @@ $write = function (\Bitrix\Crm\Item $item, array $values) use ($meta, $process):
         $info = $meta[$code] ?? portal_fail("{$process}: поле {$code} не запрошено");
         $item->set($info['name'], match ($info['type']) {
             'boolean' => $value ? 1 : 0,
-            'enumeration' => $info['byCode'][$value] ?? portal_fail("{$process}.{$code}: нет значения списка {$value}"),
+            'enumeration' => $info['multiple']
+                ? array_map(fn ($c) => $info['byCode'][$c] ?? portal_fail("{$process}.{$code}: нет значения списка {$c}"), $value)
+                : ($info['byCode'][$value] ?? portal_fail("{$process}.{$code}: нет значения списка {$value}")),
+            'date' => $value === '' ? null : new \Bitrix\Main\Type\Date($value, 'Y-m-d'),
+            'money' => $value === '' ? null : $value,
             'crm' => $value === '' ? null : (count($ids = $info['idsByTitle'][mb_strtolower($value, 'UTF-8')] ?? []) === 1
                 ? $ids[0] : portal_fail("{$process}.{$code}: «{$value}» в {$info['link']} — элементов " . count($ids))),
             default => $value,
@@ -99,6 +115,9 @@ foreach ((array) portal_input('ops', []) as $i => $op) {
         $item = $factory->getItem((int) $op['id']) ?? portal_fail("{$process}: нет элемента {$op['id']}");
         $write($item, $op['values']);
         $operation = $factory->getUpdateOperation($item, $context);
+    }
+    if (portal_input('skip_required', false)) {
+        $operation->disableCheckRequiredUserFields();
     }
     $result = $operation->launch();
     if (!$result->isSuccess()) {

@@ -11,7 +11,11 @@ declare(strict_types=1);
 
 final class Spec
 {
-    private const TOP_KEYS = ['version', 'currencies', 'groups', 'smart_processes', 'sections', 'crm_roles', 'modules', 'bizproc'];
+    private const TOP_KEYS = ['version', 'currencies', 'groups', 'smart_processes', 'sections', 'crm_roles', 'modules', 'bizproc',
+        'naming'];
+
+    /** Метка вендора в видимых названиях запрещена всегда (коды D16_* — внутренние, не проверяются). */
+    private const VENDOR_MARK = 'D16';
 
     /** @var string[] */
     private array $errors = [];
@@ -107,7 +111,115 @@ final class Spec
         $out['modules'] = $this->modules($raw['modules'] ?? [], $out['smart_processes']);
         $out['bizproc'] = Bizproc::normalize($raw['bizproc'] ?? null, $out['smart_processes'],
             fn (string $path, string $message) => $this->error($path, $message));
+        $this->checkNames($out, $raw['naming'] ?? null);
         return $out;
+    }
+
+    // --- видимые названия ----------------------------------------------------------------------
+
+    /**
+     * Видимые названия — без метки вендора «D16» и без названия компании клиента (naming.forbidden): их видят
+     * сотрудники клиента. Коды не проверяются. naming.allow — точные строки-исключения (данные, а не вывеска:
+     * юрлицо группы в списке «Исполнитель»). Ошибка, а не замечание: исправление — одна строка спецификации,
+     * а выложенное название увидят все.
+     */
+    private function checkNames(array $out, mixed $naming): void
+    {
+        $forbidden = [self::VENDOR_MARK => 'метка вендора «' . self::VENDOR_MARK . '»'];
+        $allow = [];
+        if ($naming !== null) {
+            if (!is_array($naming) || array_is_list($naming)) {
+                $this->error('naming', 'ожидается объект {forbidden: [названия компании], allow: [исключения]}');
+                $naming = [];
+            }
+            $this->unknownKeys($naming, ['forbidden', 'allow'], 'naming');
+            foreach (['forbidden', 'allow'] as $key) {
+                $list = $naming[$key] ?? [];
+                if (!is_array($list) || !array_is_list($list) || array_filter($list, fn ($v) => !is_string($v) || trim($v) === '')) {
+                    $this->error("naming.{$key}", 'ожидается список названий (строки)');
+                    continue;
+                }
+                foreach ($list as $name) {
+                    $key === 'forbidden' ? $forbidden[trim($name)] = 'компания «' . trim($name) . '»' : $allow[trim($name)] = true;
+                }
+            }
+        }
+        foreach (self::visibleNames($out) as $path => $text) {
+            if (isset($allow[trim($text)])) {
+                continue;
+            }
+            foreach ($forbidden as $word => $what) {
+                if (preg_match('/(?<![\p{L}\p{N}])' . preg_quote($word, '/') . '(?![\p{L}\p{N}])/iu', $text)) {
+                    $this->error($path, "«{$text}» — в видимом названии {$what}");
+                    break;
+                }
+            }
+        }
+    }
+
+    /** @return array<string, string> путь в спецификации → видимое название */
+    private static function visibleNames(array $out): array
+    {
+        $names = [];
+        $put = function (string $path, mixed $text) use (&$names): void {
+            if (is_string($text) && $text !== '') {
+                $names[$path] = $text;
+            }
+        };
+        foreach ($out['groups'] as $code => $group) {
+            $put("groups.{$code}.name", $group['name']);
+            $put("groups.{$code}.description", $group['description']);
+        }
+        foreach ($out['smart_processes'] as $code => $type) {
+            $path = "smart_processes.{$code}";
+            $put("{$path}.title", $type['title']);
+            foreach ($type['stages'] ?? [] as $i => $stage) {
+                $put("{$path}.stages[{$i}].name", $stage['name']);
+            }
+            foreach ($type['fields'] as $field => $def) {
+                $put("{$path}.fields.{$field}.label", $def['label']);
+                foreach ($def['items'] ?? [] as $i => $item) {
+                    $put("{$path}.fields.{$field}.items[{$i}].value", $item['value']);
+                }
+            }
+            foreach ($type['card'] ?? [] as $i => $block) {
+                $put("{$path}.card[{$i}].title", $block['title']);
+            }
+        }
+        foreach ($out['sections'] ?? [] as $code => $section) {
+            $put("sections.{$code}.title", $section['title']);
+        }
+        foreach ($out['crm_roles'] as $code => $role) {
+            $put("crm_roles.{$code}.name", $role['name']);
+        }
+        foreach ($out['bizproc']['templates'] ?? [] as $code => $tpl) {
+            $put("bizproc.templates.{$code}.name", $tpl['name']);
+            $put("bizproc.templates.{$code}.description", $tpl['description']);
+            self::stepTitles($tpl['spec']['steps'] ?? [], "bizproc.templates.{$code}.steps", $put);
+        }
+        foreach ($out['bizproc']['robots'] ?? [] as $process => $stages) {
+            foreach ($stages as $stage => $robots) {
+                foreach ($robots as $i => $robot) {
+                    $put("bizproc.robots.{$process}.{$stage}[{$i}].title", is_array($robot) ? (reset($robot)['title'] ?? null) : null);
+                }
+            }
+        }
+        return $names;
+    }
+
+    /** Заголовки шагов шаблона (title), вглубь веток и циклов. */
+    private static function stepTitles(mixed $node, string $path, callable $put): void
+    {
+        if (!is_array($node)) {
+            return;
+        }
+        foreach ($node as $key => $value) {
+            if ($key === 'title') {
+                $put($path . '.title', $value);
+            } elseif (is_array($value)) {
+                self::stepTitles($value, "{$path}.{$key}", $put);
+            }
+        }
     }
 
     // --- разделы -------------------------------------------------------------------------------

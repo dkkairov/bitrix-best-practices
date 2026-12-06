@@ -162,3 +162,29 @@ test('Сборщик: заполненный DynamicEntityFields не трога
     $r = (new Compiler(Catalog::load(), $bare))->compile($spec);
     assertTrue((bool) array_filter($r['warnings'], fn ($w) => str_contains($w, 'DynamicEntityFields')), 'предупреждение');
 });
+
+test('Сборщик: «Получить информацию о привязанном элементе» — ParentEntityFields как в дизайнере: поля родителя без «(текст)» у да/нет, файла, сотрудника', function () {
+    $fields = [
+        'TITLE' => ['Name' => 'Название', 'Type' => 'string'],
+        'UF_CRM_5_PM' => ['Name' => 'Руководитель проекта', 'Type' => 'user'],
+        'UF_CRM_5_PM_PRINTABLE' => ['Name' => 'Руководитель проекта (текст)', 'Type' => 'string'],
+        'UF_CRM_5_LINK' => ['Name' => 'Связь', 'Type' => 'UF:crm'],
+        'UF_CRM_5_LINK_PRINTABLE' => ['Name' => 'Связь (текст)', 'Type' => 'string'],
+    ];
+    $snapshot = Snapshot::fromArray(['smart' => ['Проекты' => '1040'],
+        'related' => ['Проекты' => ['fields' => ['Руководитель проекта' => 'UF_CRM_5_PM'], 'document_fields' => $fields]]], 'тест');
+    $spec = minimalSpec([
+        ['get_parent_item' => ['id' => 'project', 'ParentTypeId' => '{{smart:Проекты}}']],
+        ['set_var' => ['VariableValue' => ['pm' => '{=@project:{{field:Проекты/Руководитель проекта}}}']]],
+    ]);
+    $spec['variables'] = ['pm' => ['Name' => 'Руководитель', 'Type' => 'user']];
+    $r = (new Compiler(Catalog::load(), $snapshot, true))->compile($spec);
+    assertSame([], $r['errors']);
+    $props = $r['bpt']['TEMPLATE'][0]['Children'][0]['Properties'];
+    assertSame(['TITLE', 'UF_CRM_5_PM', 'UF_CRM_5_LINK', 'UF_CRM_5_LINK_PRINTABLE'], array_keys($props['ParentEntityFields']));
+
+    $own = ['X' => ['Name' => 'Своё', 'Type' => 'string']];
+    $r = (new Compiler(Catalog::load(), $snapshot))->compile(minimalSpec([['get_parent_item' => ['ParentTypeId' => '{{smart:Проекты}}',
+        'ParentEntityFields' => $own]]]));
+    assertSame($own, $r['bpt']['TEMPLATE'][0]['Children'][0]['Properties']['ParentEntityFields'], 'заданный — не трогаем');
+});

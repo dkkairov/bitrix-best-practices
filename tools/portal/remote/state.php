@@ -318,6 +318,20 @@ foreach ($modules as $module) {
     $state['modules'][$module] = ['installed' => $installed, 'options' => array_map('strval', $options)];
 }
 
+// Реквизиты CRM: страна по умолчанию, шаблоны (страна, активность, сколько реквизитов), штатные шаблоны ядра по странам
+$state['requisites'] = ['country' => (string) GetCountryCodeById((int) \Bitrix\Main\Config\Option::get('crm',
+    'crm_requisite_preset_country_id', 0)), 'fixed' => [], 'presets' => []];
+foreach (\Bitrix\Crm\EntityRequisite::getFixedPresetList() as $fixed) {
+    $state['requisites']['fixed'][(string) GetCountryCodeById((int) $fixed['COUNTRY_ID'])][] = (string) $fixed['XML_ID'];
+}
+$presetRows = \Bitrix\Crm\EntityPreset::getSingleInstance()->getList(['order' => ['SORT' => 'ASC', 'ID' => 'ASC'],
+    'filter' => ['=ENTITY_TYPE_ID' => \Bitrix\Crm\EntityPreset::Requisite], 'select' => ['ID', 'NAME', 'XML_ID', 'COUNTRY_ID', 'ACTIVE']]);
+while ($preset = $presetRows->fetch()) {
+    $state['requisites']['presets'][] = ['xml_id' => (string) $preset['XML_ID'], 'name' => (string) $preset['NAME'],
+        'country' => (string) GetCountryCodeById((int) $preset['COUNTRY_ID']), 'active' => $preset['ACTIVE'] === 'Y',
+        'used' => (int) \Bitrix\Crm\RequisiteTable::getCount(['=PRESET_ID' => (int) $preset['ID']])];
+}
+
 // 6. Шаблоны БП и роботы стадий (раздел bizproc): только по запросу — templates {код: {process, name}},
 // robots {процесс: [стадии]}, all — все шаблоны с кодом и все непустые роботы (pull без спецификации)
 $bpInput = portal_input('bizproc');

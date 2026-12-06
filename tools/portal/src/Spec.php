@@ -12,7 +12,7 @@ declare(strict_types=1);
 final class Spec
 {
     private const TOP_KEYS = ['version', 'currencies', 'groups', 'smart_processes', 'sections', 'crm_roles', 'modules', 'bizproc',
-        'naming'];
+        'naming', 'requisites'];
 
     /** Метка вендора в видимых названиях запрещена всегда (коды D16_* — внутренние, не проверяются). */
     private const VENDOR_MARK = 'D16';
@@ -112,7 +112,24 @@ final class Spec
         $out['bizproc'] = Bizproc::normalize($raw['bizproc'] ?? null, $out['smart_processes'],
             fn (string $path, string $message) => $this->error($path, $message));
         $this->checkNames($out, $raw['naming'] ?? null);
+        $out['requisites'] = array_key_exists('requisites', $raw) ? $this->requisites($raw['requisites']) : null;
         return $out;
+    }
+
+    /** Страна реквизитов CRM (код ISO из двух букв): её штатные шаблоны — БИН, ИИН и т. п. */
+    private function requisites(mixed $raw): ?array
+    {
+        if (!is_array($raw) || array_is_list($raw)) {
+            $this->error('requisites', 'ожидается объект {country: KZ}');
+            return null;
+        }
+        $this->unknownKeys($raw, ['country'], 'requisites');
+        $country = $raw['country'] ?? null;
+        if (!is_string($country) || !preg_match('/^[A-Z]{2}$/', $country)) {
+            $this->error('requisites.country', 'код страны — две заглавные латинские буквы (KZ, RU…)');
+            return null;
+        }
+        return ['country' => $country];
     }
 
     // --- видимые названия ----------------------------------------------------------------------

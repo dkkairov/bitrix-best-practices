@@ -88,6 +88,9 @@ final class Diff
         foreach ($desired['crm_roles'] as $code => $role) {
             $this->role($code, $role, $desired, $actual, $placement);
         }
+        if (($desired['requisites'] ?? null) !== null) {
+            $this->requisites($desired['requisites']['country'], $actual['requisites'] ?? ['country' => '', 'fixed' => [], 'presets' => []]);
+        }
         foreach ($desired['modules'] as $module => $options) {
             $this->module($module, $options, $actual['modules'][$module] ?? null, $actual);
         }
@@ -394,6 +397,37 @@ final class Diff
         }
     }
 
+    /** Страна реквизитов: штатные шаблоны страны есть и включены, страна по умолчанию, чужие без реквизитов — выключены. */
+    private function requisites(string $country, array $have): void
+    {
+        $active = [];
+        foreach ($have['presets'] as $preset) {
+            if ($preset['active'] && $preset['xml_id'] !== '') {
+                $active[$preset['xml_id']] = true;
+            }
+        }
+        $add = array_values(array_filter($have['fixed'][$country] ?? [], fn ($xml) => !isset($active[$xml])));
+        $deactivate = [];
+        foreach ($have['presets'] as $preset) {
+            if ($preset['country'] === $country || !$preset['active']) {
+                continue;
+            }
+            if ($preset['used'] > 0) {
+                $this->notes[] = "шаблон реквизитов «{$preset['name']}» ({$preset['country']}): {$preset['used']} реквизита — не выключаю";
+            } else {
+                $deactivate[] = $preset['name'];
+            }
+        }
+        if (!isset($have['fixed'][$country])) {
+            $this->errors[] = "у ядра нет штатных шаблонов реквизитов страны {$country}";
+            return;
+        }
+        if ($have['country'] !== $country || $add || $deactivate) {
+            $this->ops[] = ['op' => 'requisites.set', 'code' => $country, 'add' => $add, 'deactivate' => $deactivate,
+                'was' => $have['country']];
+        }
+    }
+
     private function module(string $module, array $options, ?array $have, array $actual): void
     {
         if ($have === null || !$have['installed']) {
@@ -428,6 +462,9 @@ final class Diff
             'currency.format' => "~ валюта {$op['code']}: формат суммы " . implode(', ', array_map(
                 fn ($lid) => "{$lid} «{$was[$lid]}» → «{$op['formats'][$lid]}»", array_keys($op['formats']))),
             'group.create' => "+ группа {$op['code']} «{$op['name']}»",
+            'requisites.set' => "~ реквизиты CRM: страна {$op['code']}" . ($was !== $op['code'] ? " (было {$was})" : '')
+                . ($op['add'] ? '; + штатные шаблоны: ' . count($op['add']) : '')
+                . ($op['deactivate'] ? '; выключить: ' . implode(', ', $op['deactivate']) : ''),
             'kanban.set' => "~ {$op['process']}: карточка канбана — " . implode(', ', $op['fields']) . ' (было '
                 . ($op['was'] === null ? 'по умолчанию' : implode(', ', $op['was'])) . ')'
                 . ($op['personal'] ? "; личные настройки канбана у {$op['personal']} сотрудников сбрасываются" : ''),

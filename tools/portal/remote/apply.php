@@ -174,6 +174,9 @@ function portal_apply_op(array $op, int $adminId): true|string
             \Bitrix\Crm\Attribute\FieldAttributeManager::invalidateRuntimeCache($factory->getEntityTypeId(), $scope);
             return true;
 
+        case 'requisites.set':
+            return portal_requisites_set($op);
+
         case 'kanban.set':
             return portal_kanban_set($op);
 
@@ -316,6 +319,54 @@ function portal_enum_save(int $fieldId, array $op): true|string
     }
     return (new \CUserFieldEnum())->SetEnumValues($fieldId, $values)
         ? true : "{$op['process']}.{$op['code']}: значения списка: " . portal_errors(null);
+}
+
+/**
+ * Страна реквизитов: недостающие штатные шаблоны страны — из getFixedPresetList (как installDefaultPresets ядра),
+ * страна по умолчанию (crm_requisite_preset_country_id), чужие шаблоны без реквизитов — выключить.
+ */
+function portal_requisites_set(array $op): true|string
+{
+    $countryId = (int) GetCountryIdByCode($op['code']);
+    if ($countryId <= 0) {
+        return "нет страны {$op['code']}";
+    }
+    $preset = \Bitrix\Crm\EntityPreset::getSingleInstance();
+    $requisite = \Bitrix\Crm\EntityRequisite::getSingleInstance();
+    $sort = 500;
+    foreach (\Bitrix\Crm\EntityRequisite::getFixedPresetList() as $fixed) {
+        if ((int) $fixed['COUNTRY_ID'] !== $countryId || !in_array((string) $fixed['XML_ID'], $op['add'], true)) {
+            continue;
+        }
+        $row = $preset->getList(['filter' => ['=ENTITY_TYPE_ID' => \Bitrix\Crm\EntityPreset::Requisite,
+            '=XML_ID' => $fixed['XML_ID']], 'select' => ['ID']])->fetch();
+        if ($row) {
+            \Bitrix\Crm\PresetTable::update((int) $row['ID'], ['ACTIVE' => 'Y']);
+            continue;
+        }
+        $fields = ['ENTITY_TYPE_ID' => \Bitrix\Crm\EntityPreset::Requisite, 'COUNTRY_ID' => $countryId,
+            'DATE_CREATE' => new \Bitrix\Main\Type\DateTime(), 'CREATED_BY_ID' => 0, 'NAME' => $fixed['NAME'],
+            'ACTIVE' => 'Y', 'SORT' => $sort += 10, 'XML_ID' => $fixed['XML_ID'], 'SETTINGS' => $fixed['SETTINGS']];
+        $result = \Bitrix\Crm\PresetTable::add($fields);
+        if (!$result->isSuccess()) {
+            return "шаблон реквизитов {$fixed['NAME']}: " . implode('; ', $result->getErrorMessages());
+        }
+        // как installDefaultPresets ядра: поля шаблона — в используемые (метод защищённый)
+        $change = new \ReflectionMethod($requisite, 'processPresetSettingsChange');
+        $change->setAccessible(true);
+        $change->invoke($requisite, $fields);
+    }
+    \Bitrix\Main\Config\Option::set('crm', 'crm_requisite_preset_country_id', $countryId);
+    $rows = $preset->getList(['filter' => ['=ENTITY_TYPE_ID' => \Bitrix\Crm\EntityPreset::Requisite, '!=COUNTRY_ID' => $countryId,
+        '=ACTIVE' => 'Y'], 'select' => ['ID', 'NAME']]);
+    while ($row = $rows->fetch()) {
+        if (in_array((string) $row['NAME'], $op['deactivate'], true)
+            && \Bitrix\Crm\RequisiteTable::getCount(['=PRESET_ID' => (int) $row['ID']]) === 0) {
+            \Bitrix\Crm\PresetTable::update((int) $row['ID'], ['ACTIVE' => 'N']);
+        }
+    }
+    $preset->clearCache();
+    return true;
 }
 
 /**

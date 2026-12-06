@@ -476,7 +476,12 @@ final class Bizproc
     private static function content(array $tpl): array
     {
         $get = fn (string $upper, string $lower) => $tpl[$upper] ?? $tpl[$lower] ?? [];
-        return ['TEMPLATE' => $get('TEMPLATE', 'template'), 'PARAMETERS' => $get('PARAMETERS', 'parameters') ?: [],
+        $tree = $get('TEMPLATE', 'template');
+        // пустой комментарий корня дизайнер не пишет, сборщик пишет '' — для дизайнера это одно и то же
+        if (($tree[0]['Properties']['EditorComment'] ?? null) === '') {
+            unset($tree[0]['Properties']['EditorComment']);
+        }
+        return ['TEMPLATE' => $tree, 'PARAMETERS' => $get('PARAMETERS', 'parameters') ?: [],
             'VARIABLES' => $get('VARIABLES', 'variables') ?: [], 'CONSTANTS' => $get('CONSTANTS', 'constants') ?: []];
     }
 

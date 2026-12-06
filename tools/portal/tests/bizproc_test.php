@@ -228,3 +228,13 @@ test('bizproc: файл шаблона подставляется относит
     rmdir("{$dir}/bp");
     rmdir($dir);
 });
+
+test('bizproc: шаблон из дизайнера без пустого EditorComment у корня — содержимое то же', function () {
+    $spec = specFromYaml(bizprocSpecYaml());
+    $portal = bizprocPortal($spec);
+    assertSame('', $portal['bizproc']['templates']['TEST_APPROVAL']['template'][0]['Properties']['EditorComment'] ?? null, 'сборщик пишет пустой');
+    unset($portal['bizproc']['templates']['TEST_APPROVAL']['template'][0]['Properties']['EditorComment']);
+    assertSame([], Bizproc::diff($spec, $portal, false)['ops']);
+    $portal['bizproc']['templates']['TEST_APPROVAL']['template'][0]['Properties']['EditorComment'] = 'заметка';
+    assertSame(['content'], Bizproc::diff($spec, $portal, false)['ops'][0]['changes'] ?? null, 'непустой — отличие');
+});

@@ -5,6 +5,8 @@
 
 $state = ['groups' => [], 'smart_processes' => [], 'sections' => [], 'crm_roles' => [], 'section_roles' => [], 'modules' => [],
     'unmanaged' => []];
+// лицензия: обязательность по стадиям (атрибуты полей ядра) — getAttributeConfigRestriction
+$state['meta'] = ['attribute_config' => \Bitrix\Crm\Attribute\FieldAttributeManager::isPhaseDependent()];
 
 // 1. Валюты
 $state['currencies'] = [
@@ -73,6 +75,39 @@ foreach ($types as $code => $type) {
         }
     }
 
+    // обязательность своих полей со стадии: атрибут REQUIRED группы PIPELINE, один диапазон «стадия → успех»
+    $requiredFrom = [];
+    if ($category) {
+        $successStage = '';
+        foreach ($stages as $stage) {
+            $successStage = $stage['semantics'] === 'success' ? $stage['code'] : $successStage;
+        }
+        $scope = \Bitrix\Crm\Attribute\FieldAttributeManager::getEntityScopeByCategory($category->getId());
+        foreach (\Bitrix\Crm\Attribute\FieldAttributeManager::getEntityConfigurations($factory->getEntityTypeId(), $scope)
+                 as $name => $configs) {
+            if (!str_starts_with((string) $name, 'UF_')) {
+                continue;
+            }
+            foreach ($configs as $config) {
+                if ((int) $config['typeId'] !== \Bitrix\Crm\Attribute\FieldAttributeType::REQUIRED) {
+                    continue;
+                }
+                $groups = $config['groups'];
+                $items = $groups[0]['items'] ?? [];
+                $start = (string) ($items[0]['startPhaseId'] ?? '');
+                $finish = (string) ($items[0]['finishPhaseId'] ?? '');
+                if (count($groups) === 1 && count($items) === 1
+                    && (int) $groups[0]['phaseGroupTypeId'] === \Bitrix\Crm\Attribute\FieldAttributePhaseGroupType::PIPELINE
+                    && str_starts_with($start, $prefix) && $finish === $prefix . $successStage) {
+                    $requiredFrom[(string) $name] = substr($start, strlen($prefix));
+                } else {
+                    $state['unmanaged'][] = "{$code}: поле {$name} обязательно на стадиях не по схеме «со стадии до успеха»"
+                        . ' — CLI это не ведёт';
+                }
+            }
+        }
+    }
+
     // пользовательские поля: код — суффикс UF_CRM_<ID типа>_
     $fields = [];
     $ufPrefix = 'UF_CRM_' . $type->getId() . '_';
@@ -110,6 +145,9 @@ foreach ($types as $code => $type) {
         }
         ksort($settings);
         $field['settings'] = $settings;
+        if (isset($requiredFrom[$name])) {
+            $field['required_from'] = $requiredFrom[$name];
+        }
         $fields[substr($name, strlen($ufPrefix))] = $field;
     }
     ksort($fields);

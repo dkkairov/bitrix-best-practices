@@ -426,3 +426,22 @@ test('План: типа или поля из опции ещё нет на по
     unset($portal['smart_processes']['P_PAY']['fields']['PROJECT']);
     assertTrue(str_contains(implode("\n", Diff::compute($spec, $portal)['notes']), 'поля P_PAY/PROJECT ещё нет на портале'), 'поле');
 });
+
+test('План: required_from — операция по полю, совпадает — нет, без права ядра — ошибка', function () {
+    $yaml = str_replace('APPROVED: {label: Согласовано, type: boolean}',
+        'APPROVED: {label: Согласовано, type: boolean, required_from: PAID}', file_get_contents(__DIR__ . '/fixtures/sample.yaml'));
+    $spec = specFromYaml($yaml);
+    $portal = portalFromSpec($spec);
+    assertSame([], Diff::compute($spec, $portal)['ops'], 'совпадает');
+    unset($portal['smart_processes']['TEST_REQUESTS']['fields']['APPROVED']['required_from']);
+    $ops = Diff::compute($spec, $portal)['ops'];
+    assertSame(['field.required_from:TEST_REQUESTS:APPROVED'], opNames($ops));
+    assertSame('PAID', $ops[0]['stage']);
+    $back = portalFromSpec(sampleSpec());
+    $back['smart_processes']['TEST_REQUESTS']['fields']['APPROVED']['required_from'] = 'PAID';
+    $ops = Diff::compute(sampleSpec(), $back)['ops'];
+    assertSame(['field.required_from:TEST_REQUESTS:APPROVED'], opNames($ops), 'снять');
+    assertSame(null, $ops[0]['stage']);
+    $portal['meta'] = ['attribute_config' => false];
+    assertTrue(str_contains(implode("\n", Diff::compute($spec, $portal)['errors']), 'лицензи'), 'нет права ядра');
+});

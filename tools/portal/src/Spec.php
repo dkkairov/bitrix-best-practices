@@ -344,6 +344,14 @@ final class Spec
                 continue;
             }
             $fields[$code] = $this->field($field, "{$path}.fields.{$code}");
+            if (isset($fields[$code]['required_from'])) {
+                $stage = array_values(array_filter($stages ?? [], fn ($s) => $s['code'] === $fields[$code]['required_from']))[0] ?? null;
+                if ($stage === null) {
+                    $this->error("{$path}.fields.{$code}.required_from", 'такой стадии нет в stages процесса');
+                } elseif ($stage['semantics'] === 'fail') {
+                    $this->error("{$path}.fields.{$code}.required_from", 'стадия провала: обязательность — с рабочей стадии до успеха');
+                }
+            }
         }
         $card = array_key_exists('card', $raw) ? $this->card($raw['card'], "{$path}.card") : null;
         $required = array_key_exists('required_system', $raw)
@@ -536,7 +544,7 @@ final class Spec
             $this->error($path, 'ожидается объект {label, type, required, multiple, link, items, settings} или delete');
             return ['label' => '', 'type' => 'string', 'required' => false, 'multiple' => false];
         }
-        $this->unknownKeys($raw, ['label', 'type', 'required', 'multiple', 'link', 'items', 'settings'], $path);
+        $this->unknownKeys($raw, ['label', 'type', 'required', 'multiple', 'link', 'items', 'settings', 'required_from'], $path);
         $type = $raw['type'] ?? null;
         if (!in_array($type, PortalModel::FIELD_TYPES, true)) {
             $this->error("{$path}.type", 'допустимые типы: ' . implode(', ', PortalModel::FIELD_TYPES));
@@ -566,6 +574,16 @@ final class Spec
             $out['items'] = $this->enumItems($raw['items'] ?? null, "{$path}.items");
         } elseif (array_key_exists('items', $raw)) {
             $this->error("{$path}.items", 'items — только у поля типа enumeration');
+        }
+        if (array_key_exists('required_from', $raw)) {
+            // обязательно со стадии и дальше по воронке (стадию проверяет type(): стадии процесса известны там)
+            if (!is_string($raw['required_from']) || !preg_match(PortalModel::CODE_PATTERN, $raw['required_from'])) {
+                $this->error("{$path}.required_from", 'ожидается код стадии процесса');
+            } elseif ($out['required']) {
+                $this->error("{$path}.required_from", 'вместе с required: true не задаётся — поле и так обязательно везде');
+            } else {
+                $out['required_from'] = $raw['required_from'];
+            }
         }
         if (array_key_exists('settings', $raw)) {
             if (!is_array($raw['settings']) || ($raw['settings'] && array_is_list($raw['settings']))) {

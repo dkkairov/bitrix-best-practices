@@ -25,6 +25,9 @@ final class Diff
     private array $errors = [];
     private array $notes = [];
 
+    /** @var array операции настроек поля (обязательность со стадии, видимость) — после создания полей и карточки */
+    private array $fieldAttrs = [];
+
     /** @var array<string, string> рабочее место, переименованное в интерфейсе: код на портале → код спецификации */
     private array $renamed = [];
 
@@ -81,7 +84,7 @@ final class Diff
                     'was' => $live['kanban'] ?? null];
             }
         }
-        array_push($this->ops, ...$cards);
+        array_push($this->ops, ...$cards, ...$this->fieldAttrs);
         // Места типов — до ролей: перенос типа в рабочее место сбрасывает его права в ролях CRM
         $this->sections($desired, $actual);
         $placement = PortalModel::placement($desired, $actual);
@@ -213,6 +216,7 @@ final class Diff
                 }
             }
             $live = $have[$code] ?? null;
+            $this->fieldAttributes($type, $code, $field, $live, $actual);
             if ($live === null) {
                 $this->ops[] = ['op' => 'field.create', 'process' => $type, 'code' => $code] + self::fieldData($field);
                 continue;
@@ -264,11 +268,29 @@ final class Diff
         }
     }
 
+    /**
+     * Обязательность со стадии: ведётся у каждого поля спецификации (нет ключа — снять). Атрибут ядра включается
+     * лицензией (getAttributeConfigRestriction): без права ядро его не проверяет — ошибка, а не молчаливый пропуск.
+     */
+    private function fieldAttributes(string $type, string $code, array $field, ?array $live, array $actual): void
+    {
+        $want = $field['required_from'] ?? null;
+        if ($want !== null && ($actual['meta']['attribute_config'] ?? true) === false) {
+            $this->errors[] = "{$type}.{$code}: required_from — обязательность по стадиям недоступна по лицензии портала"
+                . ' (RestrictionManager::getAttributeConfigRestriction)';
+            return;
+        }
+        if ($want !== ($live['required_from'] ?? null)) {
+            $this->fieldAttrs[] = ['op' => 'field.required_from', 'process' => $type, 'code' => $code, 'stage' => $want,
+                'was' => $live['required_from'] ?? null];
+        }
+    }
+
     /** Описание поля в операции: тип поля — field_type, ключ type в операциях не используется. */
     private static function fieldData(array $field): array
     {
         $field['field_type'] = $field['type'];
-        unset($field['type']);
+        unset($field['type'], $field['required_from'], $field['visible_to']);
         return $field;
     }
 
@@ -511,6 +533,9 @@ final class Diff
             'field.create' => "+ {$op['process']}: поле {$op['code']} «{$op['label']}» ({$op['field_type']})",
             'field.update' => "~ {$op['process']}: поле {$op['code']} «{$op['label']}»: " . implode(', ', $op['changes']),
             'field.delete' => "- {$op['process']}: поле {$op['code']} «{$op['label']}» (apply откажет, если в нём есть данные)",
+            'field.required_from' => "~ {$op['process']}: поле {$op['code']} — обязательно "
+                . ($op['stage'] === null ? 'по стадиям — снять' : "со стадии {$op['stage']} до успеха")
+                . ($op['was'] !== null && $op['stage'] !== null ? " (было со стадии {$op['was']})" : ''),
             'required.set' => "~ {$op['process']}: обязательные системные поля"
                 . ($op['add'] ? ' +' . implode(' +', $op['add']) : '') . ($op['remove'] ? ' -' . implode(' -', $op['remove']) : ''),
             'card.set' => "~ {$op['process']}: карточка — блоки " . implode(', ', array_map(

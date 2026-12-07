@@ -225,3 +225,16 @@ test('Спецификация: {{stage:КОД/СТАДИЯ}} в опции мо
     assertThrows(fn () => specFromYaml(sprintf($yaml, 'PAID')), 'стадия — с кодом смарт-процесса', 'без процесса');
     assertThrows(fn () => specFromYaml(sprintf($yaml, 'P_NONE/PAID')), '{{stage:P_NONE/PAID}} — нет такого смарт-процесса', 'процесс');
 });
+
+test('Спецификация: required_from — стадия процесса, не «провал», не вместе с required', function () {
+    $yaml = file_get_contents(__DIR__ . '/fixtures/sample.yaml');
+    $with = fn (string $attrs) => str_replace('APPROVED: {label: Согласовано, type: boolean}',
+        "APPROVED: {label: Согласовано, type: boolean, {$attrs}}", $yaml);
+    $spec = specFromYaml($with('required_from: PAID'));
+    assertSame('PAID', $spec['smart_processes']['TEST_REQUESTS']['fields']['APPROVED']['required_from']);
+    assertTrue(!array_key_exists('required_from', $spec['smart_processes']['TEST_REQUESTS']['fields']['INVOICE']),
+        'не задано — ключа нет');
+    assertThrows(fn () => specFromYaml($with('required_from: NOWHERE')), 'required_from', 'нет стадии');
+    assertThrows(fn () => specFromYaml($with('required_from: FAIL')), 'провал', 'стадия провала');
+    assertThrows(fn () => specFromYaml($with('required: true, required_from: PAID')), 'required_from', 'вместе с required');
+});

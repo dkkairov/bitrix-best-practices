@@ -174,6 +174,34 @@ function portal_apply_op(array $op, int $adminId): true|string
             \Bitrix\Crm\Attribute\FieldAttributeManager::invalidateRuntimeCache($factory->getEntityTypeId(), $scope);
             return true;
 
+        case 'field.required_from':
+            // обязательно со стадии до успеха (PIPELINE): ядро сравнивает сортировку стадий, «Провал» за «Успехом» не входит
+            $factory = portal_factory($op['process']);
+            $category = portal_category($factory);
+            $scope = \Bitrix\Crm\Attribute\FieldAttributeManager::getEntityScopeByCategory($category->getId());
+            $name = PortalModel::ufName((int) portal_type($op['process'])->getId(), $op['code']);
+            $required = \Bitrix\Crm\Attribute\FieldAttributeType::REQUIRED;
+            if ($op['stage'] === null) {
+                \Bitrix\Crm\Attribute\FieldAttributeManager::removeEntityConfiguration($required, $name, $factory->getEntityTypeId(), $scope);
+            } else {
+                $prefix = portal_stage_prefix($factory, $category->getId());
+                $success = '';
+                foreach ($factory->getStages($category->getId()) as $stage) {
+                    if ($stage->getSemantics() === \Bitrix\Crm\PhaseSemantics::SUCCESS) {
+                        $success = (string) $stage->getStatusId();
+                    }
+                }
+                if ($success === '') {
+                    return "{$op['process']}.{$op['code']}: у воронки нет стадии успеха";
+                }
+                \Bitrix\Crm\Attribute\FieldAttributeManager::saveEntityConfiguration(['typeId' => $required, 'groups' => [[
+                    'phaseGroupTypeId' => \Bitrix\Crm\Attribute\FieldAttributePhaseGroupType::PIPELINE,
+                    'items' => [['startPhaseId' => $prefix . $op['stage'], 'finishPhaseId' => $success]]]]],
+                    $name, $factory->getEntityTypeId(), $scope);
+            }
+            \Bitrix\Crm\Attribute\FieldAttributeManager::invalidateRuntimeCache($factory->getEntityTypeId(), $scope);
+            return true;
+
         case 'requisites.set':
             return portal_requisites_set($op);
 

@@ -173,7 +173,7 @@ test('Каталог: покрытие и вывод', function () {
     $c = Catalog::load();
     // 24 типа из корпуса + запрещённый CodeActivity + 2 штатных со стенда (выбор сотрудника, прерывание)
     // + 4 действия модулей D16
-    assertSame(31, count($c->types()));
+    assertSame(32, count($c->types()));
     assertTrue(str_contains($c->toMarkdown(), 'SetFieldActivity'), 'таблица содержит типы');
     assertTrue(str_contains($c->toMarkdown(), 'set_field'), 'таблица содержит алиасы');
 });

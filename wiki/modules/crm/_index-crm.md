@@ -36,7 +36,7 @@ updated: "2026-09-23"
 - [[recipe-crm-lead-conversion|Конвертация лида из кода]] · коробка · черновик
 - [[recipe-crm-todo-activity|Универсальное дело (ToDo) из кода]] · коробка · черновик
 - [[recipe-crm-requisite-unique-code|Уникальный БИН/ИНН в реквизитах компаний]] · коробка · проверено
-- [[recipe-crm-field-visibility-and-stage-required|Видимость поля по группам и обязательность со стадии]] · коробка · черновик
+- [[recipe-crm-field-visibility-and-stage-required|Видимость поля по группам и обязательность со стадии]] · коробка · проверено
 
 ### Классы (справочник API, коробка)
 - [[entity-crm-container|\Bitrix\Crm\Service\Container]] — точка входа в Universal API

@@ -90,6 +90,7 @@ final class Diff
         }
         if (($desired['requisites'] ?? null) !== null) {
             $this->requisites($desired['requisites']['country'], $actual['requisites'] ?? ['country' => '', 'fixed' => [], 'presets' => []]);
+            $this->requisiteFields($desired['requisites'], $actual['requisites'] ?? ['presets' => []]);
         }
         foreach ($desired['modules'] as $module => $options) {
             $this->module($module, $options, $actual['modules'][$module] ?? null, $actual);
@@ -428,6 +429,28 @@ final class Diff
         }
     }
 
+    /** Поля штатных шаблонов страны: шаблон ищется по стране и хвосту XML_ID (`_<КЛЮЧ>#`). */
+    private function requisiteFields(array $want, array $have): void
+    {
+        foreach ($want['presets'] ?? [] as $key => $fields) {
+            $found = null;
+            foreach ($have['presets'] as $preset) {
+                if ($preset['country'] === $want['country'] && str_ends_with($preset['xml_id'], "_{$key}#")) {
+                    $found = $preset;
+                    break;
+                }
+            }
+            if ($found === null) {
+                $this->notes[] = "шаблон реквизитов {$want['country']} {$key}: на портале нет — появится после apply, поля сравню повторным plan";
+                continue;
+            }
+            if (($found['fields'] ?? []) !== $fields) {
+                $this->ops[] = ['op' => 'requisites.fields', 'code' => $key, 'xml_id' => $found['xml_id'],
+                    'name' => $found['name'], 'fields' => $fields, 'was' => $found['fields'] ?? []];
+            }
+        }
+    }
+
     private function module(string $module, array $options, ?array $have, array $actual): void
     {
         if ($have === null || !$have['installed']) {
@@ -462,6 +485,8 @@ final class Diff
             'currency.format' => "~ валюта {$op['code']}: формат суммы " . implode(', ', array_map(
                 fn ($lid) => "{$lid} «{$was[$lid]}» → «{$op['formats'][$lid]}»", array_keys($op['formats']))),
             'group.create' => "+ группа {$op['code']} «{$op['name']}»",
+            'requisites.fields' => "~ реквизиты CRM: шаблон «{$op['name']}» — поля " . implode(', ', $op['fields'])
+                . ' (было ' . count($was) . '; данные убранных полей в реквизитах остаются, в форме их не видно)',
             'requisites.set' => "~ реквизиты CRM: страна {$op['code']}" . ($was !== $op['code'] ? " (было {$was})" : '')
                 . ($op['add'] ? '; + штатные шаблоны: ' . count($op['add']) : '')
                 . ($op['deactivate'] ? '; выключить: ' . implode(', ', $op['deactivate']) : ''),
@@ -490,7 +515,9 @@ final class Diff
                 . ($op['add'] ? ' +' . implode(' +', $op['add']) : '') . ($op['remove'] ? ' -' . implode(' -', $op['remove']) : ''),
             'card.set' => "~ {$op['process']}: карточка — блоки " . implode(', ', array_map(
                 fn ($b) => "«{$b['title']}» (" . count($b['fields'])
-                    . ($b['hidden_when_empty'] ? ', пустые скрыты: ' . implode(', ', $b['hidden_when_empty']) : '') . ')',
+                    . ($b['hidden_when_empty'] ? ', пустые скрыты: ' . implode(', ', $b['hidden_when_empty']) : '')
+                    . implode('', array_map(fn ($f, $t) => ", {$f} → «{$t}»", array_keys($b['titles'] ?? []),
+                        $b['titles'] ?? [])) . ')',
                 $op['blocks']))
                 . '; личные настройки карточки у сотрудников сбрасываются',
             'section.create' => "+ цифровое рабочее место {$op['code']} «{$op['title']}»",

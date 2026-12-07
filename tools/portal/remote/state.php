@@ -123,7 +123,7 @@ foreach ($types as $code => $type) {
         if (is_array($sections)) {
             $card = [];
             foreach ($sections as $section) {
-                $names = $hidden = [];
+                $names = $hidden = $titles = [];
                 foreach ((array) ($section['elements'] ?? []) as $element) {
                     $name = portal_parent_code((string) ($element['name'] ?? ''), $codeByEntityTypeId);
                     $name = str_starts_with($name, $ufPrefix) ? substr($name, strlen($ufPrefix)) : $name;
@@ -132,9 +132,13 @@ foreach ($types as $code => $type) {
                     if ((int) ($element['optionFlags'] ?? 0) !== 1) {
                         $hidden[] = $name;
                     }
+                    // своё название поля в карточке (настройка «Переименовать» у поля)
+                    if (is_string($element['title'] ?? null) && trim($element['title']) !== '') {
+                        $titles[$name] = trim($element['title']);
+                    }
                 }
                 $card[] = ['block' => (string) ($section['name'] ?? ''), 'title' => (string) ($section['title'] ?? ''),
-                    'fields' => $names, 'hidden_when_empty' => $hidden];
+                    'fields' => $names, 'hidden_when_empty' => $hidden, 'titles' => $titles];
             }
         }
     }
@@ -325,11 +329,16 @@ foreach (\Bitrix\Crm\EntityRequisite::getFixedPresetList() as $fixed) {
     $state['requisites']['fixed'][(string) GetCountryCodeById((int) $fixed['COUNTRY_ID'])][] = (string) $fixed['XML_ID'];
 }
 $presetRows = \Bitrix\Crm\EntityPreset::getSingleInstance()->getList(['order' => ['SORT' => 'ASC', 'ID' => 'ASC'],
-    'filter' => ['=ENTITY_TYPE_ID' => \Bitrix\Crm\EntityPreset::Requisite], 'select' => ['ID', 'NAME', 'XML_ID', 'COUNTRY_ID', 'ACTIVE']]);
+    'filter' => ['=ENTITY_TYPE_ID' => \Bitrix\Crm\EntityPreset::Requisite], 'select' => ['ID', 'NAME', 'XML_ID', 'COUNTRY_ID', 'ACTIVE', 'SETTINGS']]);
 while ($preset = $presetRows->fetch()) {
+    // поля шаблона по порядку формы (SORT)
+    $settings = is_string($preset['SETTINGS']) ? unserialize($preset['SETTINGS'], ['allowed_classes' => false]) : $preset['SETTINGS'];
+    $presetFields = is_array($settings['FIELDS'] ?? null) ? $settings['FIELDS'] : [];
+    usort($presetFields, fn ($a, $b) => [(int) ($a['SORT'] ?? 0), (int) ($a['ID'] ?? 0)] <=> [(int) ($b['SORT'] ?? 0), (int) ($b['ID'] ?? 0)]);
     $state['requisites']['presets'][] = ['xml_id' => (string) $preset['XML_ID'], 'name' => (string) $preset['NAME'],
         'country' => (string) GetCountryCodeById((int) $preset['COUNTRY_ID']), 'active' => $preset['ACTIVE'] === 'Y',
-        'used' => (int) \Bitrix\Crm\RequisiteTable::getCount(['=PRESET_ID' => (int) $preset['ID']])];
+        'used' => (int) \Bitrix\Crm\RequisiteTable::getCount(['=PRESET_ID' => (int) $preset['ID']]),
+        'fields' => array_values(array_map(fn ($f) => (string) ($f['FIELD_NAME'] ?? ''), $presetFields))];
 }
 
 // 6. Шаблоны БП и роботы стадий (раздел bizproc): только по запросу — templates {код: {process, name}},

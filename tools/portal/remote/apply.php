@@ -177,6 +177,9 @@ function portal_apply_op(array $op, int $adminId): true|string
         case 'requisites.set':
             return portal_requisites_set($op);
 
+        case 'requisites.fields':
+            return portal_requisite_fields_set($op);
+
         case 'kanban.set':
             return portal_kanban_set($op);
 
@@ -370,6 +373,43 @@ function portal_requisites_set(array $op): true|string
 }
 
 /**
+ * Поля шаблона реквизитов по спецификации: оставшиеся сохраняют ID и подпись, новые получают следующий ID; порядок —
+ * SORT 510, 520…; все — в короткий список. Данные убранных полей в реквизитах не трогаются.
+ */
+function portal_requisite_fields_set(array $op): true|string
+{
+    $preset = \Bitrix\Crm\EntityPreset::getSingleInstance();
+    $row = $preset->getList(['filter' => ['=ENTITY_TYPE_ID' => \Bitrix\Crm\EntityPreset::Requisite, '=XML_ID' => $op['xml_id']],
+        'select' => ['ID', 'SETTINGS']])->fetch();
+    if (!$row) {
+        return "шаблон реквизитов {$op['xml_id']}: нет на портале";
+    }
+    $settings = is_string($row['SETTINGS']) ? unserialize($row['SETTINGS'], ['allowed_classes' => false]) : $row['SETTINGS'];
+    $settings = is_array($settings) ? $settings : [];
+    $byName = [];
+    $lastId = (int) ($settings['LAST_FIELD_ID'] ?? 0);
+    foreach ((array) ($settings['FIELDS'] ?? []) as $field) {
+        $byName[(string) ($field['FIELD_NAME'] ?? '')] = $field;
+        $lastId = max($lastId, (int) ($field['ID'] ?? 0));
+    }
+    $fields = [];
+    foreach ($op['fields'] as $i => $name) {
+        $field = $byName[$name] ?? ['ID' => ++$lastId, 'FIELD_NAME' => $name, 'FIELD_TITLE' => ''];
+        $field['IN_SHORT_LIST'] = 'Y';
+        $field['SORT'] = 510 + $i * 10;
+        $fields[] = $field;
+    }
+    $settings['FIELDS'] = $fields;
+    $settings['LAST_FIELD_ID'] = $lastId;
+    $result = $preset->update((int) $row['ID'], ['SETTINGS' => $settings]);
+    if (!$result->isSuccess()) {
+        return "шаблон реквизитов «{$op['name']}»: " . implode('; ', $result->getErrorMessages());
+    }
+    $preset->clearCache();
+    return true;
+}
+
+/**
  * Поля карточки канбана — общая настройка (пользователь 0, имя с _common), как «для всех» в интерфейсе; личные
  * настройки сотрудников этого канбана удаляются (иначе перекрыли бы общую). Подпись поля — прежняя, иначе из окна
  * настройки канбана, подпись своего поля, название родителя или штатная подпись типа.
@@ -453,6 +493,9 @@ function portal_card_set(array $op, int $adminId): true|string
             $element = ['name' => $name, 'optionFlags' => in_array($field, $block['hidden_when_empty'], true) ? '0' : '1'];
             if (isset($options[$name])) {
                 $element['options'] = $options[$name];
+            }
+            if (isset($block['titles'][$field])) {
+                $element['title'] = $block['titles'][$field];
             }
             $elements[] = $element;
         }

@@ -123,6 +123,16 @@ test('План: карточка по спецификации целиком; �
     assertSame(['card.set:TEST_REQUESTS:'], opNames(Diff::compute($spec, $portal)['ops']));
 });
 
+test('План: карточка — своё название поля сравнивается и видно в плане', function () {
+    $spec = sampleSpec();
+    $portal = portalFromSpec($spec);
+    $portal['smart_processes']['TEST_REQUESTS']['card'][0]['titles'] = [];
+    $ops = Diff::compute($spec, $portal)['ops'];
+    assertSame(['card.set:TEST_REQUESTS:'], opNames($ops));
+    assertTrue(str_contains(Diff::describe($ops[0]), 'PROJECT → «Объект»'), Diff::describe($ops[0]));
+    assertSame([], opNames(Diff::compute($spec, portalFromSpec($spec))['ops']), 'совпадает — изменений нет');
+});
+
 test('План: карточка — «показывать всегда» сравнивается, не только состав и порядок', function () {
     $spec = sampleSpec();
     $portal = portalFromSpec($spec);

@@ -120,16 +120,38 @@ final class Spec
     private function requisites(mixed $raw): ?array
     {
         if (!is_array($raw) || array_is_list($raw)) {
-            $this->error('requisites', 'ожидается объект {country: KZ}');
+            $this->error('requisites', 'ожидается объект {country: KZ, presets: {ШАБЛОН: [поля]}}');
             return null;
         }
-        $this->unknownKeys($raw, ['country'], 'requisites');
+        $this->unknownKeys($raw, ['country', 'presets'], 'requisites');
         $country = $raw['country'] ?? null;
         if (!is_string($country) || !preg_match('/^[A-Z]{2}$/', $country)) {
             $this->error('requisites.country', 'код страны — две заглавные латинские буквы (KZ, RU…)');
             return null;
         }
-        return ['country' => $country];
+        $out = ['country' => $country];
+        // presets — поля штатных шаблонов страны по порядку (форма реквизита покажет только их); ключ — хвост XML_ID
+        // шаблона ядра: #CRM_REQUISITE_PRESET_DEF_KZ_LEGALENTITY# → LEGALENTITY
+        $presets = $raw['presets'] ?? [];
+        if (!is_array($presets) || ($presets && array_is_list($presets))) {
+            $this->error('requisites.presets', 'ожидается объект {LEGALENTITY: [RQ_COMPANY_NAME, RQ_BIN], …}');
+            $presets = [];
+        }
+        foreach ($presets as $key => $fields) {
+            $p = "requisites.presets.{$key}";
+            if (!is_string($key) || !preg_match('/^[A-Z][A-Z0-9_]*$/', $key)) {
+                $this->error($p, 'ключ — хвост XML_ID шаблона ядра заглавными: LEGALENTITY, INDIVIDUAL, PERSON');
+                continue;
+            }
+            if (!is_array($fields) || !$fields || !array_is_list($fields)
+                || array_filter($fields, fn ($f) => !is_string($f) || !preg_match('/^RQ_[A-Z0-9_]+$/', $f))
+                || count(array_unique($fields)) !== count($fields)) {
+                $this->error($p, 'ожидается непустой список полей реквизита без повторов: [RQ_COMPANY_NAME, RQ_BIN]');
+                continue;
+            }
+            $out['presets'][$key] = $fields;
+        }
+        return $out;
     }
 
     // --- видимые названия ----------------------------------------------------------------------
@@ -599,7 +621,7 @@ final class Spec
                 $this->error($p, 'ожидается объект {block, title, fields}');
                 continue;
             }
-            $this->unknownKeys($block, ['block', 'title', 'fields', 'hidden_when_empty'], $p);
+            $this->unknownKeys($block, ['block', 'title', 'fields', 'hidden_when_empty', 'titles'], $p);
             $name = $block['block'] ?? null;
             if (!is_string($name) || !preg_match('/^[a-z][a-z0-9_]*$/', $name)) {
                 $this->error("{$p}.block", 'имя блока — латиница в нижнем регистре: main, initiator…');
@@ -631,8 +653,24 @@ final class Spec
                 }
                 $hidden[$field] = true;
             }
+            // titles — своё название поля в этой карточке (штатное «Клиент» → «Контрагент»); в списке, канбане и
+            // фильтре остаётся название поля
+            $titles = [];
+            $rawTitles = $block['titles'] ?? [];
+            if (!is_array($rawTitles) || ($rawTitles && array_is_list($rawTitles))) {
+                $this->error("{$p}.titles", 'ожидается объект {ПОЛЕ: название}');
+                $rawTitles = [];
+            }
+            foreach ($rawTitles as $field => $title) {
+                if (!in_array($field, $fields, true)) {
+                    $this->error("{$p}.titles.{$field}", 'ожидается поле из fields этого блока');
+                    continue;
+                }
+                $titles[$field] = $this->text($title, "{$p}.titles.{$field}");
+            }
             $out[] = ['block' => $name, 'title' => $this->text($block['title'] ?? null, "{$p}.title"), 'fields' => $fields,
-                'hidden_when_empty' => array_values(array_filter($fields, fn ($f) => isset($hidden[$f])))];
+                'hidden_when_empty' => array_values(array_filter($fields, fn ($f) => isset($hidden[$f]))),
+                'titles' => array_filter(array_replace(array_fill_keys($fields, ''), $titles), fn ($t) => $t !== '')];
         }
         return $out;
     }
@@ -964,6 +1002,9 @@ final class Spec
             foreach ($type['card'] ?? [] as $i => $block) {
                 if (!$block['hidden_when_empty']) {
                     unset($doc['smart_processes'][$code]['card'][$i]['hidden_when_empty']);
+                }
+                if (!($block['titles'] ?? [])) {
+                    unset($doc['smart_processes'][$code]['card'][$i]['titles']);
                 }
             }
             foreach ($type['remove_fields'] ?? [] as $field) {

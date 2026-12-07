@@ -129,6 +129,22 @@ test('Спецификация: карточка — поля «показыва
     assertSame(['INVOICE'], $doc['smart_processes']['TEST_REQUESTS']['card'][0]['hidden_when_empty']);
 });
 
+test('Спецификация: карточка — своё название поля (titles) только у полей блока', function () {
+    $card = sampleSpec()['smart_processes']['TEST_REQUESTS']['card'];
+    assertSame(['PROJECT' => 'Объект'], $card[0]['titles']);
+    assertSame([], $card[1]['titles']);
+    $yaml = str_replace('titles: {PROJECT: Объект}', 'titles: {APPROVED: Итог}', file_get_contents(__DIR__ . '/fixtures/sample.yaml'));
+    try {
+        specFromYaml($yaml);
+        throw new RuntimeException('ошибка не найдена');
+    } catch (PortalException $e) {
+        assertTrue(str_contains($e->details[0], 'card[0].titles.APPROVED: ожидается поле из fields'), $e->details[0]);
+    }
+    $doc = Spec::toDocument(sampleSpec());
+    assertTrue(!array_key_exists('titles', $doc['smart_processes']['TEST_REQUESTS']['card'][1]), 'пустые titles не пишутся');
+    assertSame(['PROJECT' => 'Объект'], $doc['smart_processes']['TEST_REQUESTS']['card'][0]['titles']);
+});
+
 test('Спецификация: запись обратно (pull) и повторное чтение дают тот же канон', function () {
     $spec = sampleSpec();
     $text = Spec::dump(Spec::toDocument($spec));

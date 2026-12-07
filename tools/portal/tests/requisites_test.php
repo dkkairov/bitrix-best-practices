@@ -39,3 +39,35 @@ test('План: страна реквизитов — добавить штат�
     $portal['requisites']['presets'][] = ['xml_id' => '#KZ_IP#', 'name' => 'ИП', 'country' => 'KZ', 'active' => true, 'used' => 0];
     assertSame([], Diff::compute($spec, $portal)['ops']);
 });
+
+test('Реквизиты: presets — поля штатного шаблона по порядку; ключ — хвост XML_ID', function () {
+    $spec = specFromYaml("requisites: {country: KZ, presets: {LEGAL: [RQ_COMPANY_NAME, RQ_BIN]}}\n");
+    assertSame(['country' => 'KZ', 'presets' => ['LEGAL' => ['RQ_COMPANY_NAME', 'RQ_BIN']]], $spec['requisites']);
+    assertThrows(fn () => specFromYaml("requisites: {country: KZ, presets: {LEGAL: [BIN]}}\n"), 'requisites.presets.LEGAL', 'не поле реквизита');
+    assertThrows(fn () => specFromYaml("requisites: {country: KZ, presets: {LEGAL: [RQ_BIN, RQ_BIN]}}\n"), 'requisites.presets.LEGAL', 'повтор');
+    assertThrows(fn () => specFromYaml("requisites: {country: KZ, presets: {legal: [RQ_BIN]}}\n"), 'requisites.presets.legal', 'ключ заглавными');
+});
+
+test('План: поля шаблона реквизитов — сравниваются по порядку; нет шаблона — замечание', function () {
+    $spec = specFromYaml("requisites: {country: KZ, presets: {LEGAL: [RQ_COMPANY_NAME, RQ_BIN], IP: [RQ_NAME, RQ_IIN]}}\n");
+    $portal = requisitesPortal($spec);
+    $portal['requisites']['country'] = 'KZ';
+    $portal['requisites']['presets'] = [
+        ['xml_id' => '#KZ_LEGAL#', 'name' => 'Юр. лицо', 'country' => 'KZ', 'active' => true, 'used' => 0,
+            'fields' => ['RQ_COMPANY_FULL_NAME', 'RQ_COMPANY_NAME', 'RQ_BIN']],
+        ['xml_id' => '#RU_LEGAL#', 'name' => 'Чужой', 'country' => 'RU', 'active' => false, 'used' => 0,
+            'fields' => ['RQ_COMPANY_NAME', 'RQ_BIN']],
+    ];
+    $diff = Diff::compute($spec, $portal);
+    $fields = array_values(array_filter($diff['ops'], fn ($op) => $op['op'] === 'requisites.fields'));
+    assertSame(1, count($fields), 'только Юр. лицо KZ; шаблон другой страны с тем же хвостом не берётся');
+    assertSame('#KZ_LEGAL#', $fields[0]['xml_id']);
+    assertSame(['RQ_COMPANY_NAME', 'RQ_BIN'], $fields[0]['fields']);
+    assertTrue(str_contains(Diff::describe($fields[0]), 'шаблон «Юр. лицо» — поля RQ_COMPANY_NAME, RQ_BIN (было 3'), Diff::describe($fields[0]));
+    assertTrue(str_contains(implode("\n", $diff['notes']), 'шаблон реквизитов KZ IP: на портале нет'), implode("\n", $diff['notes']));
+
+    $portal['requisites']['presets'][0]['fields'] = ['RQ_BIN', 'RQ_COMPANY_NAME'];
+    assertSame(1, count(array_filter(Diff::compute($spec, $portal)['ops'], fn ($op) => $op['op'] === 'requisites.fields')), 'порядок важен');
+    $portal['requisites']['presets'][0]['fields'] = ['RQ_COMPANY_NAME', 'RQ_BIN'];
+    assertSame([], array_values(array_filter(Diff::compute($spec, $portal)['ops'], fn ($op) => $op['op'] === 'requisites.fields')));
+});

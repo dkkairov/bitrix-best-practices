@@ -544,7 +544,7 @@ final class Spec
             $this->error($path, 'ожидается объект {label, type, required, multiple, link, items, settings} или delete');
             return ['label' => '', 'type' => 'string', 'required' => false, 'multiple' => false];
         }
-        $this->unknownKeys($raw, ['label', 'type', 'required', 'multiple', 'link', 'items', 'settings', 'required_from'], $path);
+        $this->unknownKeys($raw, ['label', 'type', 'required', 'multiple', 'link', 'items', 'settings', 'required_from', 'visible_to'], $path);
         $type = $raw['type'] ?? null;
         if (!in_array($type, PortalModel::FIELD_TYPES, true)) {
             $this->error("{$path}.type", 'допустимые типы: ' . implode(', ', PortalModel::FIELD_TYPES));
@@ -584,6 +584,23 @@ final class Spec
             } else {
                 $out['required_from'] = $raw['required_from'];
             }
+        }
+        if (array_key_exists('visible_to', $raw)) {
+            // видимость поля (VisibilityManager): видят только эти группы и администраторы
+            $groups = $raw['visible_to'];
+            if (!is_array($groups) || !array_is_list($groups)) {
+                $this->error("{$path}.visible_to", 'ожидается список групп: [group:D16_FIN_DIRECTOR, …]');
+                $groups = [];
+            }
+            foreach ($groups as $i => $member) {
+                if (!is_string($member) || !str_starts_with($member, 'group:')
+                    || !preg_match(PortalModel::GROUP_REF_PATTERN, substr($member, strlen('group:')))) {
+                    $this->error("{$path}.visible_to[{$i}]", 'ожидается группа по символьному коду: group:<STRING_ID>');
+                }
+            }
+            $groups = array_values(array_unique(array_filter($groups, 'is_string')));
+            sort($groups);
+            $out['visible_to'] = $groups;
         }
         if (array_key_exists('settings', $raw)) {
             if (!is_array($raw['settings']) || ($raw['settings'] && array_is_list($raw['settings']))) {

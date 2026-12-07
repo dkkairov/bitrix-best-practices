@@ -216,7 +216,7 @@ final class Diff
                 }
             }
             $live = $have[$code] ?? null;
-            $this->fieldAttributes($type, $code, $field, $live, $actual);
+            $this->fieldAttributes($type, $code, $field, $live, $desired, $actual);
             if ($live === null) {
                 $this->ops[] = ['op' => 'field.create', 'process' => $type, 'code' => $code] + self::fieldData($field);
                 continue;
@@ -272,17 +272,42 @@ final class Diff
      * Обязательность со стадии: ведётся у каждого поля спецификации (нет ключа — снять). Атрибут ядра включается
      * лицензией (getAttributeConfigRestriction): без права ядро его не проверяет — ошибка, а не молчаливый пропуск.
      */
-    private function fieldAttributes(string $type, string $code, array $field, ?array $live, array $actual): void
+    private function fieldAttributes(string $type, string $code, array $field, ?array $live, array $desired, array $actual): void
     {
         $want = $field['required_from'] ?? null;
         if ($want !== null && ($actual['meta']['attribute_config'] ?? true) === false) {
             $this->errors[] = "{$type}.{$code}: required_from — обязательность по стадиям недоступна по лицензии портала"
                 . ' (RestrictionManager::getAttributeConfigRestriction)';
-            return;
-        }
-        if ($want !== ($live['required_from'] ?? null)) {
+        } elseif ($want !== ($live['required_from'] ?? null)) {
             $this->fieldAttrs[] = ['op' => 'field.required_from', 'process' => $type, 'code' => $code, 'stage' => $want,
                 'was' => $live['required_from'] ?? null];
+        }
+        $this->fieldVisibility($type, $code, $field, $live, $desired, $actual);
+    }
+
+    /**
+     * Видимость поля по группам (VisibilityManager): ведётся у каждого поля спецификации, нет ключа — видят все.
+     * Без права лицензии ядро видимость не применяет — ошибка.
+     */
+    private function fieldVisibility(string $type, string $code, array $field, ?array $live, array $desired, array $actual): void
+    {
+        $want = $field['visible_to'] ?? [];
+        if ($want && ($actual['meta']['field_visibility'] ?? true) === false) {
+            $this->errors[] = "{$type}.{$code}: visible_to — видимость полей недоступна по лицензии портала"
+                . ' (VisibilityManager::isEnabled)';
+            return;
+        }
+        foreach ($want as $member) {
+            $group = substr($member, strlen('group:'));
+            if (!isset($desired['groups'][$group]) && !isset($actual['groups'][$group])) {
+                $this->errors[] = "{$type}.{$code}: visible_to — группы {$group} нет ни в спецификации, ни на портале";
+                return;
+            }
+        }
+        $have = $live['visible_to'] ?? [];
+        if ($want !== $have) {
+            $this->fieldAttrs[] = ['op' => 'field.visibility', 'process' => $type, 'code' => $code, 'groups' => $want,
+                'was' => $have];
         }
     }
 
@@ -536,6 +561,9 @@ final class Diff
             'field.required_from' => "~ {$op['process']}: поле {$op['code']} — обязательно "
                 . ($op['stage'] === null ? 'по стадиям — снять' : "со стадии {$op['stage']} до успеха")
                 . ($op['was'] !== null && $op['stage'] !== null ? " (было со стадии {$op['was']})" : ''),
+            'field.visibility' => "~ {$op['process']}: поле {$op['code']} — видят "
+                . ($op['groups'] ? implode(', ', $op['groups']) . ' и администраторы' : 'все')
+                . ' (было ' . ($op['was'] ? implode(', ', $op['was']) : 'все') . ')',
             'required.set' => "~ {$op['process']}: обязательные системные поля"
                 . ($op['add'] ? ' +' . implode(' +', $op['add']) : '') . ($op['remove'] ? ' -' . implode(' -', $op['remove']) : ''),
             'card.set' => "~ {$op['process']}: карточка — блоки " . implode(', ', array_map(

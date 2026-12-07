@@ -202,6 +202,23 @@ function portal_apply_op(array $op, int $adminId): true|string
             \Bitrix\Crm\Attribute\FieldAttributeManager::invalidateRuntimeCache($factory->getEntityTypeId(), $scope);
             return true;
 
+        case 'field.visibility':
+            // видят только группы (и администраторы); пустой список — снять настройку, видят все
+            $factory = portal_factory($op['process']);
+            $groups = portal_groups();
+            $codes = [];
+            foreach ($op['groups'] as $member) {
+                $group = $groups[substr($member, strlen('group:'))] ?? null;
+                if ($group === null) {
+                    return "{$op['process']}.{$op['code']}: группы {$member} нет на портале";
+                }
+                $codes[] = ['ID' => 'G' . $group['id']];
+            }
+            \Bitrix\Crm\UserField\Visibility\VisibilityManager::saveEntityConfiguration($codes ?: false,
+                PortalModel::ufName((int) portal_type($op['process'])->getId(), $op['code']), $factory->getEntityTypeId(),
+                \Bitrix\Main\UserField\Access\Permission\PermissionDictionary::USER_FIELD_VIEW);
+            return true;
+
         case 'requisites.set':
             return portal_requisites_set($op);
 

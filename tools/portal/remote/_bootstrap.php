@@ -265,7 +265,9 @@ function portal_section_pages(int $customSectionId): array
     }
     $pages = [];
     foreach (\Bitrix\Intranet\CustomSection\Entity\CustomSectionPageTable::getList([
-        'filter' => ['=CUSTOM_SECTION_ID' => $customSectionId], 'select' => ['ID', 'SORT', 'SETTINGS']])->fetchAll() as $row) {
+        // вкладки других модулей (d16.analytics и т. п.) — не типы CRM, порядок CLI их не трогает
+        'filter' => ['=CUSTOM_SECTION_ID' => $customSectionId, '=MODULE_ID' => 'crm'],
+        'select' => ['ID', 'SORT', 'SETTINGS']])->fetchAll() as $row) {
         $pages[] = ['id' => (int) $row['ID'], 'sort' => (int) $row['SORT'],
             'entity_type_id' => (int) \Bitrix\Crm\Integration\IntranetManager::getEntityTypeIdByPageSettings((string) $row['SETTINGS'])];
     }

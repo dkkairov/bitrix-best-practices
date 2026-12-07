@@ -445,3 +445,23 @@ test('План: required_from — операция по полю, совпада
     $portal['meta'] = ['attribute_config' => false];
     assertTrue(str_contains(implode("\n", Diff::compute($spec, $portal)['errors']), 'лицензи'), 'нет права ядра');
 });
+
+test('План: visible_to — операция полным списком, без права ядра и с неизвестной группой — ошибка', function () {
+    $yaml = str_replace('APPROVED: {label: Согласовано, type: boolean}',
+        'APPROVED: {label: Согласовано, type: boolean, visible_to: [group:TEST_APPROVERS]}', file_get_contents(__DIR__ . '/fixtures/sample.yaml'));
+    $spec = specFromYaml($yaml);
+    $portal = portalFromSpec($spec);
+    assertSame([], Diff::compute($spec, $portal)['ops'], 'совпадает');
+    unset($portal['smart_processes']['TEST_REQUESTS']['fields']['APPROVED']['visible_to']);
+    $ops = Diff::compute($spec, $portal)['ops'];
+    assertSame(['field.visibility:TEST_REQUESTS:APPROVED'], opNames($ops));
+    assertSame(['group:TEST_APPROVERS'], $ops[0]['groups']);
+    $back = portalFromSpec(sampleSpec());
+    $back['smart_processes']['TEST_REQUESTS']['fields']['APPROVED']['visible_to'] = ['group:TEST_APPROVERS'];
+    $ops = Diff::compute(sampleSpec(), $back)['ops'];
+    assertSame([[]], array_column($ops, 'groups'), 'снять — видят все');
+    $portal['meta'] = ['field_visibility' => false];
+    assertTrue(str_contains(implode("\n", Diff::compute($spec, $portal)['errors']), 'лицензи'), 'нет права ядра');
+    $unknown = specFromYaml(str_replace('group:TEST_APPROVERS]}', 'group:NO_SUCH]}', $yaml));
+    assertTrue(str_contains(implode("\n", Diff::compute($unknown, portalFromSpec($unknown))['errors']), 'NO_SUCH'), 'неизвестная группа');
+});

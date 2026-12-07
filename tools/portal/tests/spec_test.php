@@ -238,3 +238,13 @@ test('Спецификация: required_from — стадия процесса,
     assertThrows(fn () => specFromYaml($with('required_from: FAIL')), 'провал', 'стадия провала');
     assertThrows(fn () => specFromYaml($with('required: true, required_from: PAID')), 'required_from', 'вместе с required');
 });
+
+test('Спецификация: visible_to — список group:<код>, отсортирован', function () {
+    $yaml = file_get_contents(__DIR__ . '/fixtures/sample.yaml');
+    $with = fn (string $attrs) => str_replace('APPROVED: {label: Согласовано, type: boolean}',
+        "APPROVED: {label: Согласовано, type: boolean, {$attrs}}", $yaml);
+    $spec = specFromYaml($with('visible_to: [group:Z_GROUP, group:TEST_APPROVERS]'));
+    assertSame(['group:TEST_APPROVERS', 'group:Z_GROUP'], $spec['smart_processes']['TEST_REQUESTS']['fields']['APPROVED']['visible_to']);
+    assertThrows(fn () => specFromYaml($with('visible_to: group:TEST_APPROVERS')), 'visible_to', 'не список');
+    assertThrows(fn () => specFromYaml($with('visible_to: [U1]')), 'visible_to', 'не группа');
+});

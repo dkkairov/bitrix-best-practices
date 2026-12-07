@@ -6,7 +6,9 @@
 $state = ['groups' => [], 'smart_processes' => [], 'sections' => [], 'crm_roles' => [], 'section_roles' => [], 'modules' => [],
     'unmanaged' => []];
 // лицензия: обязательность по стадиям (атрибуты полей ядра) — getAttributeConfigRestriction
-$state['meta'] = ['attribute_config' => \Bitrix\Crm\Attribute\FieldAttributeManager::isPhaseDependent()];
+$state['meta'] = ['attribute_config' => \Bitrix\Crm\Attribute\FieldAttributeManager::isPhaseDependent(),
+    'field_visibility' => \Bitrix\Crm\UserField\Visibility\VisibilityManager::isEnabled()];
+$groupCodeById = array_flip(array_map(fn ($g) => $g['id'], portal_groups()));
 
 // 1. Валюты
 $state['currencies'] = [
@@ -108,6 +110,24 @@ foreach ($types as $code => $type) {
         }
     }
 
+    // видимость полей (VisibilityManager): коды доступа G<id> → group:<STRING_ID>; иные коды CLI не ведёт.
+    // VALUE = 1 — «разрешено» (UserFieldPermissionTable::PERMISSION_ALLOWED, константа приватная)
+    $visibleTo = [];
+    foreach (\Bitrix\Main\UserField\Access\Permission\UserFieldPermissionTable::getList([
+        'select' => ['FIELD_NAME' => 'USER_FIELD.FIELD_NAME', 'ACCESS_CODE'],
+        'filter' => ['=ENTITY_TYPE_ID' => $factory->getEntityTypeId(),
+            '=PERMISSION_ID' => \Bitrix\Main\UserField\Access\Permission\PermissionDictionary::USER_FIELD_VIEW, '=VALUE' => 1],
+    ])->fetchAll() as $row) {
+        $access = (string) $row['ACCESS_CODE'];
+        $group = preg_match('/^G(\d+)$/', $access, $m) ? ($groupCodeById[(int) $m[1]] ?? null) : null;
+        if ($group === null) {
+            $state['unmanaged'][] = "{$code}: поле {$row['FIELD_NAME']} видно коду доступа {$access} (не группа с символьным кодом)"
+                . ' — CLI его не ведёт';
+            continue;
+        }
+        $visibleTo[(string) $row['FIELD_NAME']][] = 'group:' . $group;
+    }
+
     // пользовательские поля: код — суффикс UF_CRM_<ID типа>_
     $fields = [];
     $ufPrefix = 'UF_CRM_' . $type->getId() . '_';
@@ -147,6 +167,10 @@ foreach ($types as $code => $type) {
         $field['settings'] = $settings;
         if (isset($requiredFrom[$name])) {
             $field['required_from'] = $requiredFrom[$name];
+        }
+        if (isset($visibleTo[$name])) {
+            $field['visible_to'] = array_values(array_unique($visibleTo[$name]));
+            sort($field['visible_to']);
         }
         $fields[substr($name, strlen($ufPrefix))] = $field;
     }

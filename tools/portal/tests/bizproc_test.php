@@ -105,6 +105,13 @@ function bizprocPortal(array $spec, bool $withBizproc = true): array
                 }
             }
             unset($robot);
+            // условие ядро отдаёт строками mixedcondition ветки шаблона (remote: portal_robots)
+            foreach ($robots as &$robot) {
+                if (isset($robot['Condition'])) {
+                    $robot['Condition'] = Bizproc::canonCondition($robot['Condition']);
+                }
+            }
+            unset($robot);
             $state['bizproc']['robots'][$process][$stage] = $robots;
         }
     }
@@ -237,4 +244,91 @@ test('bizproc: шаблон из дизайнера без пустого Editor
     assertSame([], Bizproc::diff($spec, $portal, false)['ops']);
     $portal['bizproc']['templates']['TEST_APPROVAL']['template'][0]['Properties']['EditorComment'] = 'заметка';
     assertSame(['content'], Bizproc::diff($spec, $portal, false)['ops'][0]['changes'] ?? null, 'непустой — отличие');
+});
+
+/** Роботы с условиями поверх синтетической спецификации. */
+function bizprocConditionYaml(string $paid): string
+{
+    return bizprocSpecYaml("bizproc:\n  templates: {}\n  robots:\n    TEST_REQUESTS:\n      PAID:\n" . $paid);
+}
+
+test('bizproc: условие робота — поля по кодам, связки «или», план пуст после apply, pull обратно', function () {
+    $spec = specFromYaml(bizprocConditionYaml(<<<'YAML'
+        - set_field:
+            title: Отметить
+            FieldValue: {"{{field:APPROVED}}": "Y"}
+            condition:
+              fieldcondition:
+                - ["{{field:APPROVED}}", "=", "N", "0"]
+                - ["{{field:PROJECT}}", "!empty", "", "1"]
+                - [STAGE_ID, "=", "{{stage:PAID}}", "0"]
+        - change_stage: {TargetStatus: "{{stage:SUCCESS}}", delay: {value: 3, unit: d}}
+YAML));
+    $portal = bizprocPortal($spec, false);
+    $robots = Bizproc::compileRobots($spec['bizproc']['robots']['TEST_REQUESTS']['PAID'], Bizproc::snapshot($spec, $portal, 'TEST_REQUESTS'));
+    assertSame([], $robots['errors']);
+    $items = $robots['robots'][0]['Condition']['items'];
+    assertSame([['object' => 'Document', 'field' => 'UF_CRM_5_APPROVED', 'operator' => '=', 'value' => 'N'], 'OR'], $items[0],
+        'связка «или» второй строки — у первой (со следующей), как у ConditionGroup');
+    assertSame('AND', $items[1][1]);
+    assertSame('DT1032_7:PAID', $items[2][0]['value'], 'стадия — ID портала');
+    assertTrue(!isset($robots['robots'][1]['Condition']), 'без условия — без Condition');
+
+    $full = bizprocPortal($spec);
+    assertSame([], Bizproc::diff($spec, $full, false)['ops'], 'после apply — изменений нет');
+    $full['bizproc']['robots']['TEST_REQUESTS']['PAID'][0]['Condition'][0]['value'] = 'Y';
+    assertSame(['robots.set:TEST_REQUESTS:'], opNames(Bizproc::diff($spec, $full, false)['ops']), 'правка условия на портале — изменение');
+    $full = bizprocPortal($spec);
+    $full['bizproc']['robots']['TEST_REQUESTS']['PAID'][0]['Condition'][0]['value'] = ['N'];
+    assertSame([], Bizproc::diff($spec, $full, false)['ops'], 'значение массивом из одной строки (поле «сотрудник») — то же');
+
+    $full = bizprocPortal($spec);
+    $pulled = Bizproc::pull($spec, $full, true);
+    $condition = $pulled['robots']['TEST_REQUESTS']['PAID'][0]['set_field']['condition'];
+    assertSame(['{{field:APPROVED}}', '=', 'N', '0'], $condition['fieldcondition'][0], 'pull — плейсхолдер поля, fieldcondition');
+    assertSame('{{stage:PAID}}', $condition['fieldcondition'][2][2]);
+    $document = Spec::toDocument($spec);
+    $document['bizproc'] = Bizproc::toDocument($pulled);
+    assertSame([], Bizproc::diff(Spec::normalize($document), $full, false)['ops'], 'pull → спецификация → план пуст');
+});
+
+test('bizproc: условие по результату робота выше — «@id», неизвестный id — ошибка', function () {
+    $yaml = <<<'YAML'
+        - get_smart_item:
+            id: project
+            DynamicTypeId: "{{smart:TEST_PROJECTS}}"
+            ReturnFields: ["{{field:TEST_PROJECTS/MANAGER}}"]
+            DynamicFilterFields:
+              items: [[{object: Document, field: ID, operator: "=", value: "{=Document:{{field:PROJECT}}}"}, AND]]
+        - change_stage:
+            TargetStatus: "{{stage:SUCCESS}}"
+            condition:
+              mixedcondition: [{object: "@project", field: "{{field:TEST_PROJECTS/MANAGER}}", operator: "!empty", value: "", joiner: 0}]
+YAML;
+    $spec = specFromYaml(bizprocConditionYaml($yaml));
+    $snapshot = Bizproc::snapshot($spec, bizprocPortal($spec, false), 'TEST_REQUESTS');
+    $robots = Bizproc::compileRobots($spec['bizproc']['robots']['TEST_REQUESTS']['PAID'], $snapshot);
+    assertSame([], $robots['errors']);
+    $row = $robots['robots'][1]['Condition']['items'][0][0];
+    assertSame($robots['robots'][0]['Name'], $row['object'], 'объект — имя робота «project»');
+    assertSame('UF_CRM_4_MANAGER', $row['field']);
+    $full = bizprocPortal($spec);
+    assertSame([], Bizproc::diff($spec, $full, false)['ops']);
+    $pulled = Bizproc::pull($spec, $full, true);
+    assertTrue(isset($pulled['robots']['TEST_REQUESTS']['PAID'][1]['change_stage']['condition']['mixedcondition']),
+        'с результатом робота — mixedcondition');
+
+    $bad = specFromYaml(bizprocConditionYaml(str_replace('"@project"', '"@nope"', $yaml)));
+    $errors = Bizproc::compileRobots($bad['bizproc']['robots']['TEST_REQUESTS']['PAID'], $snapshot)['errors'];
+    assertTrue(str_contains(implode("\n", $errors), '«@nope»'), 'неизвестный id — ошибка');
+});
+
+test('bizproc: условие робота — неверный вид и неизвестное поле — ошибки', function () {
+    assertThrows(fn () => specFromYaml(bizprocConditionYaml(
+        "        - change_stage: {TargetStatus: \"{{stage:SUCCESS}}\", condition: {propertyvariablecondition: [[x, \"=\", \"1\", \"0\"]]}}\n")),
+        'fieldcondition', 'у робота нет переменных — только поля и результаты роботов');
+    $spec = specFromYaml(bizprocConditionYaml(
+        "        - change_stage: {TargetStatus: \"{{stage:SUCCESS}}\", condition: {fieldcondition: [[\"{{field:NOPE}}\", \"=\", \"1\", \"0\"]]}}\n"));
+    $errors = Bizproc::checkOffline($spec)['errors'];
+    assertTrue(str_contains(implode("\n", $errors), 'NOPE'), 'неизвестное поле в условии — ошибка check');
 });

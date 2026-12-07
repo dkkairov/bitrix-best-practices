@@ -23,7 +23,10 @@ final class Bizproc
     public const MARKER_PATTERN = '/@@PORTAL-TEMPLATE:([A-Z][A-Z0-9_]*)@@/';
 
     /** Ключи робота поверх шага bpt. */
-    public const ROBOT_KEYS = ['delay', 'after_previous'];
+    public const ROBOT_KEYS = ['delay', 'after_previous', 'condition'];
+
+    /** Виды условия робота: как when у ветки tools/bpt (условия ядра для роботов — поля документа и результаты роботов). */
+    public const ROBOT_CONDITIONS = ['fieldcondition', 'mixedcondition'];
 
     /** Единицы задержки робота → valueType ядра (DelayInterval: i — минуты). */
     public const DELAY_UNITS = ['m' => 'i', 'h' => 'h', 'd' => 'd'];
@@ -202,6 +205,15 @@ final class Bizproc
         if (isset($body['after_previous']) && !is_bool($body['after_previous'])) {
             $error("{$path}.after_previous", 'ожидается true или false');
         }
+        if (array_key_exists('condition', $body)) {
+            $when = $body['condition'];
+            $kind = is_array($when) && count($when) === 1 ? (string) array_key_first($when) : '';
+            if (!in_array($kind, self::ROBOT_CONDITIONS, true) || !is_array($when[$kind]) || !$when[$kind]
+                || !array_is_list($when[$kind])) {
+                $error("{$path}.condition", 'ожидается {fieldcondition: [[поле, оператор, значение, связка], …]} или'
+                    . ' {mixedcondition: [{object, field, operator, value, joiner}, …]} — как when у ветки tools/bpt');
+            }
+        }
     }
 
     /** Что прочитать на портале для раздела (вход remote/state.php). */
@@ -337,8 +349,16 @@ final class Bizproc
             $clean[] = [$alias => array_diff_key($body, array_flip(self::ROBOT_KEYS))];
         }
         $result = (new Compiler(Catalog::load(), $snapshot, true))->compile(['bizproc' => 1, 'name' => 'robots', 'steps' => $clean]);
+        $nodes = $result['bpt']['TEMPLATE'][0]['Children'] ?? [];
+        $names = [];   // id шага → имя робота: в mixedcondition объект «@id» — результат робота выше
+        foreach ($clean as $i => $step) {
+            $id = $step[array_key_first($step)]['id'] ?? null;
+            if (is_string($id) && isset($nodes[$i])) {
+                $names[$id] = (string) $nodes[$i]['Name'];
+            }
+        }
         $robots = [];
-        foreach ($result['bpt']['TEMPLATE'][0]['Children'] ?? [] as $i => $node) {
+        foreach ($nodes as $i => $node) {
             $robot = ['Name' => $node['Name'], 'Type' => $node['Type'], 'Activated' => $node['Activated'] ?? 'Y',
                 'Properties' => $node['Properties']];
             if (isset($extra[$i]['delay'])) {
@@ -349,11 +369,88 @@ final class Bizproc
             if (!empty($extra[$i]['after_previous'])) {
                 $robot['ExecuteAfterPrevious'] = 1;
             }
+            if (isset($extra[$i]['condition'])) {
+                $rows = self::compileCondition($extra[$i]['condition'], $snapshot, $names, "робот {$i}", $result['errors']);
+                $robot['Condition'] = ['type' => 'mixed', 'items' => self::conditionItems($rows)];
+            }
             $robots[] = $robot;
         }
         // «ожидание без таймаута» и пр. у роботов не про них: пауза задаётся задержкой робота
         $warnings = array_values(array_filter($result['warnings'], fn ($w) => !str_contains($w, 'ожидание без таймаута')));
         return ['robots' => $robots, 'errors' => $result['errors'], 'warnings' => $warnings];
+    }
+
+    /**
+     * Условие робота (when ветки tools/bpt) → строки mixedcondition ядра {object, field, operator, value, joiner}.
+     * Собирается тем же сборщиком, что ветка «если»: плейсхолдеры, операторы и «или» в первой строке проверяются
+     * одинаково. joiner строки — связка с предыдущей (0 «и», 1 «или»), как в шаблоне.
+     */
+    private static function compileCondition(array $when, Snapshot $snapshot, array $names, string $label, array &$errors): array
+    {
+        $result = (new Compiler(Catalog::load(), $snapshot, true))->compile(['bizproc' => 1, 'name' => 'condition',
+            'steps' => [['if' => ['title' => 'Условие робота',
+                'branches' => [['when' => $when, 'steps' => []], ['else' => true, 'steps' => []]]]]]]);
+        foreach ($result['errors'] as $e) {
+            $errors[] = "{$label}: условие: {$e}";
+        }
+        $rows = self::conditionRows($result['bpt']['TEMPLATE'][0]['Children'][0]['Children'][0]['Properties'] ?? []);
+        foreach ($rows as $k => $row) {
+            if (str_starts_with($row['object'], '@')) {
+                $id = substr($row['object'], 1);
+                if (!isset($names[$id])) {
+                    $errors[] = "{$label}: условие: объект «@{$id}» — нет робота с таким id выше";
+                    continue;
+                }
+                $rows[$k]['object'] = $names[$id];
+            }
+        }
+        return $rows;
+    }
+
+    /** fieldcondition / mixedcondition ветки (свойства IfElseBranch) → строки mixedcondition. */
+    public static function conditionRows(array $props): array
+    {
+        $rows = [];
+        foreach ($props['mixedcondition'] ?? [] as $row) {
+            $rows[] = ['object' => (string) ($row['object'] ?? 'Document'), 'field' => (string) ($row['field'] ?? ''),
+                'operator' => (string) ($row['operator'] ?? '='), 'value' => $row['value'] ?? '', 'joiner' => (int) ($row['joiner'] ?? 0)];
+        }
+        foreach ($props['fieldcondition'] ?? [] as $row) {
+            $rows[] = ['object' => 'Document', 'field' => (string) ($row[0] ?? ''), 'operator' => (string) ($row[1] ?? '='),
+                'value' => $row[2] ?? '', 'joiner' => (int) ($row[3] ?? 0)];
+        }
+        return $rows;
+    }
+
+    /** Строки mixedcondition → items робота (Automation\Engine\ConditionGroup): связка — со следующей строкой. */
+    public static function conditionItems(array $rows): array
+    {
+        $items = [];
+        foreach (array_values($rows) as $k => $row) {
+            $next = $rows[$k + 1] ?? null;
+            $items[] = [['object' => $row['object'], 'field' => $row['field'], 'operator' => $row['operator'], 'value' => $row['value']],
+                $next !== null && (int) $next['joiner'] === 1 ? 'OR' : 'AND'];
+        }
+        return $items;
+    }
+
+    /** Условие робота для сравнения: items робота или строки с портала → строки mixedcondition; пусто — null. */
+    public static function canonCondition(mixed $condition): ?array
+    {
+        if (!is_array($condition) || !$condition) {
+            return null;
+        }
+        if (isset($condition['items'])) {
+            $rows = [];
+            $joiner = 0;
+            foreach ($condition['items'] as [$item, $next]) {
+                $rows[] = ['object' => (string) ($item['object'] ?? 'Document'), 'field' => (string) $item['field'],
+                    'operator' => (string) $item['operator'], 'value' => $item['value'] ?? '', 'joiner' => $joiner];
+                $joiner = $next === 'OR' ? 1 : 0;
+            }
+            return $rows ?: null;
+        }
+        return array_values($condition);
     }
 
     /** Проверка без портала: всё собирается по условным ID. @return array{errors: string[], warnings: string[]} */
@@ -496,7 +593,9 @@ final class Bizproc
                 'Delay' => is_array($delay) ? [(string) $delay['type'], (string) $delay['value'], (string) $delay['valueType'],
                     (bool) ($delay['workTime'] ?? false)] : null,
                 'AfterPrevious' => (int) ($robot['ExecuteAfterPrevious'] ?? 0) === 1,
-                'Condition' => $robot['Condition'] ?? null];
+                // значение условия — списком: у поля «сотрудник» ядро хранит массив (["group_g16"]) и из одной строки
+                'Condition' => array_map(fn (array $row) => ['value' => array_values((array) $row['value'])] + $row,
+                    self::canonCondition($robot['Condition'] ?? null) ?? [])];
         }
         return self::canon($out);
     }
@@ -569,8 +668,18 @@ final class Bizproc
                 }
                 $nodes = [];
                 foreach ($robots as $robot) {
-                    $nodes[] = ['Type' => $robot['Type'], 'Name' => $robot['Name'], 'Activated' => $robot['Activated'] ?? 'Y',
+                    $node = ['Type' => $robot['Type'], 'Name' => $robot['Name'], 'Activated' => $robot['Activated'] ?? 'Y',
                         'Node' => null, 'Properties' => $robot['Properties'] ?? [], 'Children' => []];
+                    $rows = self::canonCondition($robot['Condition'] ?? null);
+                    if ($rows !== null) {   // условие — веткой «если»: разборщик заменит ID на плейсхолдеры, как в шаблонах
+                        $node = ['Type' => 'IfElseActivity', 'Name' => 'C' . $robot['Name'], 'Activated' => 'Y', 'Node' => null,
+                            'Properties' => ['Title' => 'Условие'], 'Children' => [
+                                ['Type' => 'IfElseBranchActivity', 'Name' => 'B' . $robot['Name'], 'Activated' => 'Y', 'Node' => null,
+                                    'Properties' => ['Title' => 'Условие', 'mixedcondition' => $rows], 'Children' => [$node]],
+                                ['Type' => 'IfElseBranchActivity', 'Name' => 'E' . $robot['Name'], 'Activated' => 'Y', 'Node' => null,
+                                    'Properties' => ['Title' => 'Условие', 'truecondition' => '1'], 'Children' => []]]];
+                    }
+                    $nodes[] = $node;
                 }
                 $bpt = ['TEMPLATE' => [['Type' => 'SequentialWorkflowActivity', 'Name' => 'Template', 'Activated' => 'Y',
                     'Properties' => ['Title' => 'Bizproc Automation template'], 'Children' => $nodes]],
@@ -578,7 +687,14 @@ final class Bizproc
                 $steps = self::relatedPlaceholders(
                     (new Decompiler($catalog, $snapshot, true))->decompile($bpt)['spec'], $snapshot)['steps'];
                 foreach ($robots as $i => $robot) {
+                    if (isset($steps[$i]['if'])) {
+                        [$steps[$i], $when] = self::unwrapCondition($steps[$i]['if']);
+                    }
                     $alias = (string) array_key_first($steps[$i]);
+                    if (isset($when)) {
+                        $steps[$i][$alias]['condition'] = $when;
+                        unset($when);
+                    }
                     $delay = $robot['Delay'] ?? null;
                     if (is_array($delay) && ($delay['type'] ?? '') === 'after' && (int) ($delay['value'] ?? 0) > 0) {
                         $unit = array_search((string) $delay['valueType'], self::DELAY_UNITS, true);
@@ -592,6 +708,22 @@ final class Bizproc
             }
         }
         return $out;
+    }
+
+    /**
+     * Ветка «если» с роботом (pull) → [шаг робота, условие]. Условие только по полям документа — fieldcondition
+     * (короче и как в шаблонах), с результатами роботов — mixedcondition.
+     */
+    private static function unwrapCondition(array $if): array
+    {
+        $branch = $if['branches'][0];
+        $step = $branch['steps'][0];
+        $rows = $branch['when']['mixedcondition'] ?? [];
+        if ($rows && !array_filter($rows, fn ($row) => ($row['object'] ?? 'Document') !== 'Document')) {
+            return [$step, ['fieldcondition' => array_map(fn ($row) => [$row['field'], $row['operator'], $row['value'],
+                (string) $row['joiner']], $rows)]];
+        }
+        return [$step, ['mixedcondition' => $rows]];
     }
 
     /**
@@ -669,7 +801,8 @@ final class Bizproc
                     . ', текущий выгружается в резервную копию'),
             'robots.set' => "~ роботы {$op['process']}/{$op['stage']}: " . count($op['robots']) . ' (было ' . $op['was'] . ')'
                 . ($op['robots'] ? ' — ' . implode(', ', array_map(fn ($r) => '«' . ($r['Properties']['Title'] ?? $r['Type']) . '»'
-                    . (isset($r['Delay']) ? " через {$r['Delay']['value']}{$r['Delay']['valueType']}" : ''), $op['robots'])) : '')
+                    . (isset($r['Delay']) ? " через {$r['Delay']['value']}{$r['Delay']['valueType']}" : '')
+                    . (isset($r['Condition']) ? ' при условии' : ''), $op['robots'])) : '')
                 . ($op['was'] ? ', текущие — в резервную копию' : ''),
             default => json_encode($op, JSON_UNESCAPED_UNICODE),
         };

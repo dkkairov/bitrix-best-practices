@@ -243,11 +243,48 @@ function portal_template_state(array $row, string $process, string $foundBy): ar
         'variables' => $arr($row['VARIABLES']), 'constants' => $arr($row['CONSTANTS'])];
 }
 
-/** Роботы стадии в виде Robot::toArray(). */
+/**
+ * Роботы стадии в виде Robot::toArray(). Условие (Condition) — строками mixedcondition из ветки шаблона
+ * {object, field, operator, value, joiner}: toArray отдаёт его для формы (сотрудник «Имя [12]», случайные
+ * activityNames), а сравнивать надо то, что хранится и исполняется (user_12, group_g5).
+ */
 function portal_robots(array $documentType, string $statusId): array
 {
     $template = new \Bitrix\Bizproc\Automation\Engine\Template($documentType, $statusId);
-    return array_map(fn ($robot) => $robot->toArray(), $template->getRobots());
+    $tree = $template->getTemplate() ?? [];   // само дерево (TEMPLATE строки шаблона)
+    return array_map(function ($robot) use ($tree) {
+        $data = $robot->toArray();
+        if (empty($data['Condition']['items'])) {
+            unset($data['Condition']);
+            return $data;
+        }
+        $branch = portal_activity_by_name($tree, (string) ($data['Condition']['activityNames']['Branch1'] ?? ''));
+        $rows = [];
+        foreach ($branch['Properties']['mixedcondition'] ?? [] as $row) {
+            $rows[] = ['object' => (string) $row['object'], 'field' => (string) $row['field'], 'operator' => (string) $row['operator'],
+                'value' => $row['value'], 'joiner' => (int) ($row['joiner'] ?? 0)];
+        }
+        foreach ($branch['Properties']['fieldcondition'] ?? [] as $row) {   // условие из дизайнера
+            $rows[] = ['object' => 'Document', 'field' => (string) $row[0], 'operator' => (string) $row[1], 'value' => $row[2],
+                'joiner' => (int) ($row[3] ?? 0)];
+        }
+        $data['Condition'] = $rows ?: $data['Condition'];
+        return $data;
+    }, $template->getRobots());
+}
+
+function portal_activity_by_name(array $nodes, string $name): ?array
+{
+    foreach ($nodes as $node) {
+        if (($node['Name'] ?? null) === $name) {
+            return $node;
+        }
+        $found = portal_activity_by_name($node['Children'] ?? [], $name);
+        if ($found !== null) {
+            return $found;
+        }
+    }
+    return null;
 }
 
 /** Цифровое рабочее место по коду раздела (адрес /page/<код>/). */

@@ -18,6 +18,7 @@ if (process.env.FAKE_T) {
 const CFG = {
   mask: LESSON.mask || [],                                   // [[было, стало], …] — видимые названия без вендора и стенда
   junk: LESSON.junk || '^TEST ',                             // элементы селекторов (старый bx-finder), которые скрыть
+  junkAny: LESSON.junkAny || '',                             // те же списки, совпадение в любом месте (настоящие данные клиента на стенде)
   hide: LESSON.hide || 'мобильном приложении|стали удобнее|Добавьте описание для стадии',   // промо-попапы по тексту
   hideSelectors: LESSON.hideSelectors || ['.crm-tracking-entity-details-banner'],
 };
@@ -25,7 +26,7 @@ const CFG = {
 // Скрипт во всех фреймах (и в слайдерах): маскировка названий, скрытие мусора и промо.
 const INIT = `(() => {
   const CFG = ${JSON.stringify(CFG)};
-  const JUNK = new RegExp(CFG.junk), HIDE = new RegExp(CFG.hide);
+  const JUNK = new RegExp(CFG.junk), HIDE = new RegExp(CFG.hide), ANY = CFG.junkAny ? new RegExp(CFG.junkAny, 'i') : null;
   const firsts = CFG.mask.map(([a]) => a);
   const fix = (root) => {
     if (firsts.length) {
@@ -38,6 +39,12 @@ const INIT = `(() => {
       let t = document.title; for (const [a, b] of CFG.mask) t = t.split(a).join(b); if (t !== document.title) document.title = t;
     }
     document.querySelectorAll('.bx-finder-box-item-t7').forEach((el) => { if (JUNK.test((el.textContent || '').trim())) el.style.display = 'none'; });
+    // новые списки: ui-selector (проект, привязки) и выпадающий поиск компании в карточке — строки прошлых дублей и
+    // настоящие объекты клиента, импортированные на стенд (junkAny)
+    document.querySelectorAll('.ui-selector-item-box, .ui-dropdown-item').forEach((el) => {
+      const t = (el.textContent || '').trim();
+      if (JUNK.test(t) || (ANY && ANY.test(t))) el.setAttribute('data-vhide', '1');
+    });
     // промо и баннеры: помечаем атрибутом, прячет CSS с !important — портал показывает их inline-стилем, тоже с !important,
     // поэтому кроме display ещё visibility/opacity
     CFG.hideSelectors.forEach((sel) => document.querySelectorAll(sel).forEach((el) => el.setAttribute('data-vhide', '1')));

@@ -10,7 +10,7 @@
       "name": "process",
       "source": "./plugins/process",
       "description": "Бизнес-аналитик: интервью о процессе клиента → паспорт процесса → презентация-схема для руководства → видеоуроки для сотрудников.",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "category": "productivity",
       "keywords": [
         "bpmn",

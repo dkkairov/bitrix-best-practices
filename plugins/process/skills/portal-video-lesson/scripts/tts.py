@@ -2,6 +2,10 @@
 import asyncio, json, os, subprocess, sys
 from pathlib import Path
 import edge_tts
+import edge_tts.communicate as _etc
+# антивирус (Avast/Kaspersky) подменяет TLS своим корнем, а edge-tts доверяет только certifi — добавить системное
+# хранилище Windows; без этого каждая фраза падает CERTIFICATE_VERIFY_FAILED и выглядит как сбой голоса
+_etc._SSL_CTX.load_default_certs()
 
 # папка урока: narration.json, audio/, raw/, out/
 ROOT = Path(os.environ['LESSON_DIR'])

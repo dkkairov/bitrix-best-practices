@@ -35,6 +35,7 @@ updated: "2026-09-23"
 - [[recipe-crm-legacy-entity-crud|Лид, контакт, компания, сделка через старое API CCrm*]] · коробка · черновик
 - [[recipe-crm-lead-conversion|Конвертация лида из кода]] · коробка · черновик
 - [[recipe-crm-todo-activity|Универсальное дело (ToDo) из кода]] · коробка · черновик
+- [[recipe-crm-requisite-unique-code|Уникальный БИН/ИНН в реквизитах компаний]] · коробка · проверено
 
 ### Классы (справочник API, коробка)
 - [[entity-crm-container|\Bitrix\Crm\Service\Container]] — точка входа в Universal API

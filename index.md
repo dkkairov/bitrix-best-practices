@@ -125,6 +125,7 @@
 - [[recipe-crm-legacy-entity-crud|Лид, контакт, компания, сделка через CCrm*]] · CRM · box · проверено
 - [[recipe-crm-lead-conversion|Конвертация лида из кода]] · CRM · box · проверено
 - [[recipe-crm-todo-activity|Универсальное дело (ToDo) из кода]] · CRM · box · проверено
+- [[recipe-crm-requisite-unique-code|Уникальный БИН/ИНН в реквизитах компаний]] · CRM · box · проверено
 - [[recipe-smart-process-programmatic-creation|Создать смарт-процесс и поля из инсталлятора]] · СПА · box
 - [[recipe-smart-process-factory-customization|Своя фабрика смарт-процесса]] · СПА · box · проверено
 - [[recipe-bizproc-approval-route|Маршрут согласования: срок, доработка, итог]] · БП · both

@@ -57,6 +57,7 @@ crm_roles:
         WRITE: {default: none, stages: {PAID: all}}
         DELETE: none
         TRANSITION: {default: blocked, stages: {APPROVAL: [PAID]}}
+        HIDE_SUM: {default: all, stages: {FAIL: none}}
 modules:
   d16.registry:
     enabled: true

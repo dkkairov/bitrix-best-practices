@@ -190,9 +190,13 @@ modules:                          # только d16.*; строки (true → Y
 трогается. Свои поля делаются обязательными через `required: true` у поля, со стадии — `required_from` (выше);
 системные поля на части стадий CLI не ведёт — замечание.
 
-**Роли CRM.** Роль — целиком: участники и права ровно как в спецификации (права вне `READ…TRANSITION`,
-например скрытие суммы, сохраняются). Уровни: `none, self, department, subdepartments, open, all`.
-Права: `READ, ADD, WRITE, DELETE, EXPORT, IMPORT, AUTOMATION` — уровнем; `TRANSITION` (переход на стадию) —
+**Роли CRM.** Роль — целиком: участники и права ровно как в спецификации (права вне `READ…HIDE_SUM` и
+`TRANSITION`, например «Просмотр карточки», сохраняются). Уровни: `none, self, department, subdepartments, open, all`.
+Права: `READ, ADD, WRITE, DELETE, EXPORT, IMPORT, AUTOMATION` — уровнем; `HIDE_SUM` — «Просмотр суммы на стадиях
+канбана», только `all` (показывать итог стадии) или `none` (звёздочки «*****», умолчание ядра), можно по стадиям:
+`HIDE_SUM: {default: all, stages: {FAIL: none}}`. Вопреки имени права, `all` — показывать (в ядре `X`, вариант
+«Разрешить»; `Kanban::canReadKanbanSumInStage`). Без `HIDE_SUM` итоги стадий видит только администратор CRM;
+роли, заведённые CLI до появления права, его не имели. `TRANSITION` (переход на стадию) —
 `any`, `blocked`, `inherit` или список стадий. Короткая форма `READ: all` = `{default: all}`;
 `stages` — переопределение на стадии (для `TRANSITION` — из какой стадии куда можно). Незаданное право —
 `none`, незаданный `TRANSITION` — `blocked` (умолчание ядра: `Transition::getDefaultSettings`; строку

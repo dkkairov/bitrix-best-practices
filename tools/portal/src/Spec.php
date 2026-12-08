@@ -857,8 +857,9 @@ final class Spec
     private function permValue(string $perm, mixed $value, string $path, ?array $stages): string|array
     {
         if ($perm !== PortalModel::TRANSITION) {
-            if (!in_array($value, PortalModel::LEVELS, true)) {
-                $this->error($path, 'уровень: ' . implode(', ', PortalModel::LEVELS));
+            $levels = PortalModel::PERM_LEVELS[$perm] ?? PortalModel::LEVELS;
+            if (!in_array($value, $levels, true)) {
+                $this->error($path, 'уровень: ' . implode(', ', $levels));
                 return 'none';
             }
             return $value;

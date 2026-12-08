@@ -69,8 +69,14 @@ final class PortalModel
     /** Уровни доступа роли CRM по возрастанию; на портале — константы BX_CRM_PERM_*. */
     public const LEVELS = ['none', 'self', 'department', 'subdepartments', 'open', 'all'];
 
-    /** Права с уровнем доступа (ATTR). */
-    public const ATTR_PERMS = ['READ', 'ADD', 'WRITE', 'DELETE', 'EXPORT', 'IMPORT', 'AUTOMATION'];
+    /**
+     * Права с уровнем доступа (ATTR). HIDE_SUM — «Просмотр суммы на стадиях канбана»: вопреки имени, «all» (X) —
+     * показывать итог стадии, «none» (пусто) — звёздочки (crm: Permissions\HideSum, Service\UserPermissions\Kanban).
+     */
+    public const ATTR_PERMS = ['READ', 'ADD', 'WRITE', 'DELETE', 'EXPORT', 'IMPORT', 'AUTOMATION', 'HIDE_SUM'];
+
+    /** Права, у которых не все уровни: HIDE_SUM — да/нет (crm: PermissionAttrPresets::hideSum, варианты «» и X). */
+    public const PERM_LEVELS = ['HIDE_SUM' => ['none', 'all']];
 
     /** Право «переход на стадию»: значение — слово или список стадий (SETTINGS). */
     public const TRANSITION = 'TRANSITION';

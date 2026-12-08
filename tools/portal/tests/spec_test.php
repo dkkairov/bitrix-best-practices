@@ -298,3 +298,18 @@ test('Стадии: размечены типом — во всей специф
         . "      - {code: SUCCESS, name: Успех, semantics: success}\n      - {code: FAIL, name: Провал, semantics: fail}\n"));
     assertTrue(!isset($spec['smart_processes']['T_A']['stages'][0]['color']), 'без типа цвет не задан');
 });
+
+test('Права: HIDE_SUM — «Просмотр суммы на стадиях канбана», да/нет со стадиями; none — умолчание ядра', function () {
+    $spec = specFromYaml("crm_roles:\n  R_ONE:\n    name: R\n    permissions:\n"
+        . "      DEAL: {READ: all, HIDE_SUM: {default: all, stages: {LOSE: none, WON: all}}}\n      LEAD: {READ: all, HIDE_SUM: none}\n");
+    $perms = $spec['crm_roles']['R_ONE']['permissions'];
+    assertSame(['default' => 'all', 'stages' => ['LOSE' => 'none']], $perms['DEAL']['HIDE_SUM']);
+    assertTrue(!isset($perms['LEAD']['HIDE_SUM']), 'HIDE_SUM: none — то же, что нет права (ядро: getDefaultAttribute = NONE)');
+    try {
+        specFromYaml("crm_roles:\n  R_ONE:\n    name: R\n    permissions:\n      DEAL: {HIDE_SUM: self}\n");
+        throw new RuntimeException('ошибка не найдена');
+    } catch (PortalException $e) {
+        assertTrue(str_contains(implode("\n", $e->details), 'crm_roles.R_ONE.permissions.DEAL.HIDE_SUM.default: уровень: none, all'),
+            'у HIDE_SUM только none и all: ' . implode("\n", $e->details));
+    }
+});

@@ -665,7 +665,7 @@ function portal_role_set(array $op): true|string
     $crmRole = new \CCrmRole();
     if ($role) {
         $roleId = (int) $role['ID'];
-        // права вне спецификации (не READ…TRANSITION) сохраняем как есть
+        // права вне спецификации (не READ…HIDE_SUM, TRANSITION) сохраняем как есть
         $known = array_merge(PortalModel::ATTR_PERMS, [PortalModel::TRANSITION]);
         foreach (\CCrmRole::getRolePermissionsAndSettings($roleId) as $entity => $perms) {
             foreach ($perms as $perm => $value) {

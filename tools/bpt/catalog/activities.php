@@ -263,6 +263,23 @@ return [
             'note'     => 'нет привязанного элемента этого типа — ошибка «не привязано ни одной сущности»',
             'observed' => 1,
         ],
+        // Сверено с исходником crm 26.2000 (crmcreatedynamicactivity.php, стенд 2026-12-08): ключ поля —
+        // «<entityTypeId>_<код поля>», префикс ядро отрезает (prepareProperties); робот и действие шаблона
+        'CrmCreateDynamicActivity' => [
+            'alias'    => 'create_smart_item',
+            'title'    => 'Создать элемент CRM',
+            'shape'    => 'leaf',
+            'props'    => [
+                'DynamicTypeId'         => ['type' => 'portal-id', 'required' => true],
+                'DynamicEntitiesFields' => ['type' => 'map', 'required' => true,
+                    'note' => 'ключ — «<entityTypeId>_<поле>»: "{{smart:КОД}}_TITLE", "{{smart:КОД}}_{{field:КОД/ПОЛЕ}}"'],
+                'OnlyDynamicEntities'   => ['type' => 'yn', 'default' => 'Y', 'options' => [
+                    'Y' => 'только смарт-процессы', 'N' => 'любой тип элемента CRM']],
+            ],
+            'returns'  => ['ItemId', 'ItemIdentifier', 'ErrorMessage'],
+            'note'     => 'создаёт элемент типа DynamicTypeId; ItemId — ID нового элемента (для поля связи PARENT_ID_…)',
+            'observed' => 0,
+        ],
 
         // ---------------------------------------------------------- сообщения и задачи
         'CrmEventAddActivity' => [

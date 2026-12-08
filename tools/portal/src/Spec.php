@@ -20,6 +20,9 @@ final class Spec
     /** @var string[] */
     private array $errors = [];
 
+    /** @var array{with: list<string>, without: list<string>} пути стадий с типом и без — для правила «всё или ничего» */
+    private array $stageKinds = ['with' => [], 'without' => []];
+
     public static function load(string $file): array
     {
         if (!is_file($file)) {
@@ -100,6 +103,13 @@ final class Spec
         $out['smart_processes'] = [];
         foreach ($this->codeMap($raw['smart_processes'] ?? [], 'smart_processes') as $code => $type) {
             $out['smart_processes'][$code] = $this->type($type, "smart_processes.{$code}");
+        }
+        // Типы стадий — всё или ничего: спецификация, где цвета заданы типом, не пропустит новую стадию без типа
+        if ($this->stageKinds['with'] && $this->stageKinds['without']) {
+            foreach ($this->stageKinds['without'] as $p) {
+                $this->error("{$p}.kind", 'в спецификации стадии размечены типом (kind) — нужен и здесь: '
+                    . implode(', ', array_keys(PortalModel::STAGE_KINDS)));
+            }
         }
         // null — места типов не задаются (как на портале); {} — все типы спецификации в CRM
         $this->checkParents($out['smart_processes']);
@@ -475,7 +485,7 @@ final class Spec
                 $this->error($p, 'ожидается объект {code, name, semantics, color}');
                 continue;
             }
-            $this->unknownKeys($stage, ['code', 'name', 'semantics', 'color'], $p);
+            $this->unknownKeys($stage, ['code', 'name', 'semantics', 'color', 'kind'], $p);
             $code = $stage['code'] ?? null;
             if (!is_string($code) || !preg_match(PortalModel::CODE_PATTERN, $code)) {
                 $this->error("{$p}.code", 'код стадии — латиница в верхнем регистре, цифры и _ (в кавычках, если это ON, NO, Y…)');
@@ -486,13 +496,33 @@ final class Spec
                 continue;
             }
             $seen[$code] = true;
-            $semantics = $stage['semantics'] ?? 'process';
+            $kind = $stage['kind'] ?? null;
+            if ($kind !== null && !isset(PortalModel::STAGE_KINDS[$kind])) {
+                $this->error("{$p}.kind", 'допустимо: ' . implode(', ', array_keys(PortalModel::STAGE_KINDS)));
+                $kind = null;
+            }
+            // тип success/fail задаёт семантику сам; явная семантика должна с ним совпадать
+            $kindSemantics = match ($kind) {'success' => 'success', 'fail' => 'fail', null => null, default => 'process'};
+            $semantics = $stage['semantics'] ?? $kindSemantics ?? 'process';
             if (!in_array($semantics, PortalModel::SEMANTICS, true)) {
                 $this->error("{$p}.semantics", 'допустимо: ' . implode(', ', PortalModel::SEMANTICS));
                 $semantics = 'process';
+            } elseif ($kindSemantics !== null && $semantics !== $kindSemantics) {
+                $this->error("{$p}.kind", "тип {$kind} — у стадии с семантикой {$kindSemantics}, а здесь {$semantics}");
             }
             $item = ['code' => $code, 'name' => $this->text($stage['name'] ?? null, "{$p}.name"), 'semantics' => $semantics];
-            if (isset($stage['color'])) {
+            if (array_key_exists('kind', $stage)) {
+                $this->stageKinds['with'][] = $p;
+                if (isset($stage['color'])) {
+                    $this->error("{$p}.color", 'цвет задаёт тип стадии (kind) — color не пишется');
+                }
+                if ($kind !== null) {
+                    $item['color'] = PortalModel::STAGE_KINDS[$kind];
+                }
+            } else {
+                $this->stageKinds['without'][] = $p;
+            }
+            if (isset($stage['color']) && !array_key_exists('kind', $stage)) {
                 if (!is_string($stage['color']) || !preg_match('/^#[0-9A-Fa-f]{6}$/', $stage['color'])) {
                     $this->error("{$p}.color", 'цвет — в виде #RRGGBB');
                 } else {

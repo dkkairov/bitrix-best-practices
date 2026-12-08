@@ -184,7 +184,7 @@ final class Diff
                 || (isset($stage['color']) && ($live['color'] ?? null) !== $stage['color']);
             if ($differs) {
                 $this->ops[] = ['op' => 'stage.update', 'process' => $type] + $stage
-                    + ['was' => ['name' => $live['name'], 'semantics' => $live['semantics']]];
+                    + ['was' => ['name' => $live['name'], 'semantics' => $live['semantics'], 'color' => $live['color'] ?? null]];
             }
         }
         foreach ($have as $live) {
@@ -551,7 +551,8 @@ final class Diff
             'stage.create' => "+ {$op['process']}: стадия {$op['code']} «{$op['name']}»" . self::semantics($op['semantics']),
             'stage.update' => "~ {$op['process']}: стадия {$op['code']} " . ($was['name'] !== '' ? "«{$was['name']}» " : '')
                 . "→ «{$op['name']}»" . (($was['semantics'] ?? $op['semantics']) !== $op['semantics']
-                    ? " ({$was['semantics']} → {$op['semantics']})" : self::semantics($op['semantics'])),
+                    ? " ({$was['semantics']} → {$op['semantics']})" : self::semantics($op['semantics']))
+                . (isset($op['color']) && ($was['color'] ?? null) !== $op['color'] ? ", цвет " . ($was['color'] ?? '—') . " → {$op['color']}" : ''),
             'stage.delete' => "- {$op['process']}: стадия {$op['code']} "
                 . ($op['name'] === '' ? 'по умолчанию' : "«{$op['name']}»") . ' (элементов нет)',
             'stages.order' => "~ {$op['process']}: порядок стадий " . implode(' → ', $op['order']),

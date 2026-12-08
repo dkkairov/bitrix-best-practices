@@ -248,3 +248,53 @@ test('Спецификация: visible_to — список group:<код>, от
     assertThrows(fn () => specFromYaml($with('visible_to: group:TEST_APPROVERS')), 'visible_to', 'не список');
     assertThrows(fn () => specFromYaml($with('visible_to: [U1]')), 'visible_to', 'не группа');
 });
+
+/** Две стадийные спецификации: процессы A и B; $a, $b — строки стадий. */
+function kindsYaml(string $a, string $b): string
+{
+    return "smart_processes:\n  T_A:\n    title: А\n    stages:\n{$a}  T_B:\n    title: Б\n    stages:\n{$b}";
+}
+
+test('Стадии: тип задаёт цвет из палитры, success и fail — и семантику', function () {
+    $spec = specFromYaml(kindsYaml(
+        "      - {code: NEW, name: Новые, kind: start}\n      - {code: REWORK, name: На доработке, kind: rework}\n"
+        . "      - {code: SUCCESS, name: Успех, kind: success}\n      - {code: FAIL, name: Провал, kind: fail}\n",
+        "      - {code: NEW, name: Новые, kind: start}\n      - {code: SUCCESS, name: Успех, semantics: success, kind: success}\n"
+        . "      - {code: FAIL, name: Провал, kind: fail}\n"));
+    $stages = array_column($spec['smart_processes']['T_A']['stages'], null, 'code');
+    assertSame(PortalModel::STAGE_KINDS['start'], $stages['NEW']['color']);
+    assertSame(PortalModel::STAGE_KINDS['rework'], $stages['REWORK']['color']);
+    assertSame('success', $stages['SUCCESS']['semantics'], 'семантика из типа');
+    assertSame('fail', $stages['FAIL']['semantics'], 'семантика из типа');
+    assertTrue(!isset($stages['NEW']['kind']), 'kind не уходит в операции — только цвет');
+});
+
+test('Стадии: тип против семантики, тип вместе с цветом, неизвестный тип — ошибки', function () {
+    $stages = "      - {code: NEW, name: Новые, kind: start}\n      - {code: PAID, name: Оплачено, kind: success}\n"
+        . "      - {code: SUCCESS, name: Успех, kind: success}\n      - {code: FAIL, name: Провал, semantics: fail, kind: rework}\n";
+    assertThrows(fn () => specFromYaml(kindsYaml($stages, "      - {code: NEW, name: Новые, kind: start}\n"
+        . "      - {code: SUCCESS, name: Успех, kind: success}\n      - {code: FAIL, name: Провал, kind: fail}\n")),
+        'T_A.stages[3].kind: тип rework — у стадии с семантикой process, а здесь fail');
+    assertThrows(fn () => specFromYaml(kindsYaml("      - {code: NEW, name: Новые, kind: start, color: '#FF0000'}\n"
+        . "      - {code: SUCCESS, name: Успех, kind: success}\n      - {code: FAIL, name: Провал, kind: fail}\n",
+        "      - {code: NEW, name: Новые, kind: nope}\n      - {code: SUCCESS, name: Успех, kind: success}\n"
+        . "      - {code: FAIL, name: Провал, kind: fail}\n")), 'T_A.stages[0].color: цвет задаёт тип стадии');
+    assertThrows(fn () => specFromYaml(kindsYaml("      - {code: NEW, name: Новые, kind: nope}\n"
+        . "      - {code: SUCCESS, name: Успех, kind: success}\n      - {code: FAIL, name: Провал, kind: fail}\n",
+        "      - {code: NEW, name: Новые, kind: start}\n      - {code: SUCCESS, name: Успех, kind: success}\n"
+        . "      - {code: FAIL, name: Провал, kind: fail}\n")), 'T_A.stages[0].kind: допустимо: start, wait');
+});
+
+test('Стадии: размечены типом — во всей спецификации; стадия без типа в другом процессе — ошибка', function () {
+    assertThrows(fn () => specFromYaml(kindsYaml(
+        "      - {code: NEW, name: Новые, kind: start}\n      - {code: SUCCESS, name: Успех, kind: success}\n"
+        . "      - {code: FAIL, name: Провал, kind: fail}\n",
+        "      - {code: NEW, name: Новые}\n      - {code: SUCCESS, name: Успех, semantics: success}\n"
+        . "      - {code: FAIL, name: Провал, semantics: fail, kind: fail}\n")),
+        'T_B.stages[0].kind: в спецификации стадии размечены типом');
+    // без типов вовсе — по-старому, цвет не управляется
+    $spec = specFromYaml(kindsYaml("      - {code: NEW, name: Новые}\n      - {code: SUCCESS, name: Успех, semantics: success}\n"
+        . "      - {code: FAIL, name: Провал, semantics: fail}\n", "      - {code: NEW, name: Новые}\n"
+        . "      - {code: SUCCESS, name: Успех, semantics: success}\n      - {code: FAIL, name: Провал, semantics: fail}\n"));
+    assertTrue(!isset($spec['smart_processes']['T_A']['stages'][0]['color']), 'без типа цвет не задан');
+});

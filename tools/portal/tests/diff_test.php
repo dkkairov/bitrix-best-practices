@@ -465,3 +465,12 @@ test('План: visible_to — операция полным списком, б�
     $unknown = specFromYaml(str_replace('group:TEST_APPROVERS]}', 'group:NO_SUCH]}', $yaml));
     assertTrue(str_contains(implode("\n", Diff::compute($unknown, portalFromSpec($unknown))['errors']), 'NO_SUCH'), 'неизвестная группа');
 });
+
+test('План: смена цвета стадии видна в строке плана', function () {
+    $spec = sampleSpec();
+    $portal = portalFromSpec($spec);
+    $portal['smart_processes']['TEST_REQUESTS']['stages'][2]['color'] = '#FF0000';
+    $diff = Diff::compute($spec, $portal);
+    $line = Diff::describe($diff['ops'][0]);
+    assertTrue(str_contains($line, 'цвет #FF0000 → #00AA00'), $line);
+});

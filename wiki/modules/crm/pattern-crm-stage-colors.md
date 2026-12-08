@@ -3,9 +3,9 @@ title: "Цвет стадии — по её типу, одинаково во в
 type: pattern
 module: crm
 edition: both
-status: draft
+status: verified
 provenance: empirical
-verified: ""
+verified: "2026-12-08 / Bitrix24 box (стенд Tasqaz): пять канбанов, текст на светлых и тёмных цветах читается — портал сам меняет цвет подписи"
 tags: [crm, стадии, воронка, канбан, смарт-процесс]
 sources: []
 related: ["[[pattern-crm-sales-funnel-design]]", "[[antipattern-crm-stage-explosion]]", "[[recipe-bizproc-approval-route]]"]

@@ -25,6 +25,7 @@ updated: "2026-09-23"
 ### Практики
 - [[checklist-crm-launch|Чек-лист запуска CRM «под ключ»]]
 - [[pattern-crm-sales-funnel-design|Как проектировать воронку и стадии]]
+- [[pattern-crm-stage-colors|Цвет стадии — по её типу, одинаково во всех процессах]]
 - [[concept-crm-universal-api|Universal API: Container → Factory → Item + Operation]] · коробка
 - [[concept-crm-dictionaries|Справочники CRM: новое API читает, старое пишет]] · коробка
 - [[pattern-crm-action-vs-event|Operation\Action или обработчик события]] · коробка

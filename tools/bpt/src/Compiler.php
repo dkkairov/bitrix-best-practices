@@ -45,14 +45,26 @@ final class Compiler
     ) {
     }
 
-    /** @return array{bpt: array, errors: string[], warnings: string[]} */
-    public function compile(array $spec): array
+    /**
+     * $dir — папка файла спецификации: от неё считаются пути imports (фрагменты, SPEC.md).
+     *
+     * @return array{bpt: array, errors: string[], warnings: string[]}
+     */
+    public function compile(array $spec, ?string $dir = null): array
     {
         $this->errors = [];
         $this->warnings = [];
         $this->usedNames = [];
         $this->steps = [];
         $this->nodeLabels = [];
+
+        try {
+            $spec = Fragments::expand($spec, $dir);
+        } catch (BptException $e) {
+            $this->error('фрагменты', $e->getMessage());
+            unset($spec['imports'], $spec['fragments']);
+            $spec['steps'] = [];
+        }
 
         if (isset($spec['kind'])) {
             $this->warning('kind', 'ключ kind больше не используется: по .bpt шаблон роботов не отличить'

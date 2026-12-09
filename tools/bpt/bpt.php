@@ -276,7 +276,7 @@ function cmdCompile(array $files, array $opts): int
     requireFiles($files, 1, 1);
     $out = $opts['out'] ?? usageError('для compile нужен -o <out.bpt>');
     $result = (new Compiler(Catalog::load(), portalSnapshot($opts), isset($opts['strict']),
-        isset($opts['with-document-fields'])))->compile(SpecReader::read($files[0]));
+        isset($opts['with-document-fields'])))->compile(SpecReader::read($files[0]), dirname($files[0]));
     printMessages($result['warnings'], '[ВНИМАНИЕ]');
     printMessages($result['errors'], '[ОШИБКА]');
     if ($result['errors']) {
@@ -306,7 +306,7 @@ function cmdRender(array $files, array $opts): int
         $bpt = BptFile::readAny($files[0], charset($opts))['data'];
     } catch (BptException) {
         // Не шаблон — пробуем как спецификацию: рисуем черновик, ошибки показываем
-        $result = (new Compiler(Catalog::load(), portalSnapshot($opts)))->compile(SpecReader::read($files[0]));
+        $result = (new Compiler(Catalog::load(), portalSnapshot($opts)))->compile(SpecReader::read($files[0]), dirname($files[0]));
         printMessages($result['errors'], '[ЧЕРНОВИК]');
         $bpt = $result['bpt'];
     }

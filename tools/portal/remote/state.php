@@ -267,9 +267,19 @@ foreach ($types as $code => $type) {
         $state['sections'][$section]['types'][] = $code;
     }
 
+    // «Клиент» в карточке: опция общей настройки редактора; null — не задана (ядро: контакт и компания)
+    $clientLayout = null;
+    if ($category) {
+        $config = new \Bitrix\Crm\Entity\EntityEditorConfig($factory->getEntityTypeId(), $portalAdminId,
+            \Bitrix\Crm\Entity\EntityEditorConfigScope::COMMON, ['CATEGORY_ID' => $category->getId()]);
+        $opts = \CUserOptions::GetOption('crm.entity.editor', $config->getConfigId() . '_common_opts', [], 0);
+        $clientLayout = array_search((int) (is_array($opts) ? ($opts['client_layout'] ?? 0) : 0), PortalModel::CLIENT_LAYOUT_IDS, true) ?: null;
+    }
+
     $state['smart_processes'][$code] = ['title' => (string) $type->getTitle(), 'features' => $features,
         'stages' => $stages, 'fields' => $fields, 'card' => $card, 'required_system' => $requiredSystem,
         'section' => $section, 'parents' => $parents, 'kanban' => $kanban, 'kanban_personal' => $kanbanPersonal,
+        'client_layout' => $clientLayout,
         // служебное: ID для снимка сборщика шаблонов (src/Bizproc.php), в спецификацию не выгружается
         'ids' => ['entity_type_id' => (int) $type->getEntityTypeId(), 'type_id' => (int) $type->getId(),
             'stage_prefix' => $category ? portal_stage_prefix($factory, $category->getId()) : '']];

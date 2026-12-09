@@ -83,6 +83,11 @@ final class Diff
                 $cards[] = ['op' => 'kanban.set', 'process' => $code, 'fields' => $type['kanban'], 'personal' => $personal,
                     'was' => $live['kanban'] ?? null];
             }
+            // «Клиент» в карточке: компания, контакт или оба — общая опция редактора карточки
+            if (($type['client_layout'] ?? null) !== null && $type['client_layout'] !== ($live['client_layout'] ?? null)) {
+                $cards[] = ['op' => 'client_layout.set', 'process' => $code, 'layout' => $type['client_layout'],
+                    'was' => $live['client_layout'] ?? null];
+            }
         }
         array_push($this->ops, ...$cards, ...$this->fieldAttrs);
         // Места типов — до ролей: перенос типа в рабочее место сбрасывает его права в ролях CRM
@@ -151,7 +156,7 @@ final class Diff
         if ($have === null) {
             $this->ops[] = ['op' => 'type.create', 'code' => $code, 'title' => $want['title'], 'features' => $want['features']];
             return ['title' => $want['title'], 'features' => $want['features'], 'fields' => [], 'card' => null,
-                'required_system' => [], 'parents' => [], 'kanban' => null,
+                'required_system' => [], 'parents' => [], 'kanban' => null, 'client_layout' => null,
                 'stages' => array_map(fn ($c) => ['code' => $c, 'name' => '', 'semantics' => match ($c) {
                     'SUCCESS' => 'success', 'FAIL' => 'fail', default => 'process'}, 'items' => 0], PortalModel::DEFAULT_STAGES)];
         }
@@ -537,6 +542,8 @@ final class Diff
             'requisites.set' => "~ реквизиты CRM: страна {$op['code']}" . ($was !== $op['code'] ? " (было {$was})" : '')
                 . ($op['add'] ? '; + штатные шаблоны: ' . count($op['add']) : '')
                 . ($op['deactivate'] ? '; выключить: ' . implode(', ', $op['deactivate']) : ''),
+            'client_layout.set' => "~ {$op['process']}: поле «Клиент» в карточке — " . PortalModel::CLIENT_LAYOUT_TITLES[$op['layout']]
+                . ' (было: ' . ($op['was'] === null ? 'по умолчанию — контакт и компания' : PortalModel::CLIENT_LAYOUT_TITLES[$op['was']]) . ')',
             'kanban.set' => "~ {$op['process']}: карточка канбана — " . implode(', ', $op['fields']) . ' (было '
                 . ($op['was'] === null ? 'по умолчанию' : implode(', ', $op['was'])) . ')'
                 . ($op['personal'] ? "; личные настройки канбана у {$op['personal']} сотрудников сбрасываются" : ''),

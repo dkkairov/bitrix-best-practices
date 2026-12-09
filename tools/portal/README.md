@@ -85,6 +85,7 @@ smart_processes:                  # по символьному коду тип�
     card:                         # общая карточка (scope C): блоки и поля по порядку
       - {block: initiator, title: Инициатор, fields: [TITLE, PARENT_ID_D16_PROJECTS, OPPORTUNITY_WITH_CURRENCY, INVOICE]}
     kanban: [TITLE, OPPORTUNITY, PARENT_ID_D16_PROJECTS, LAST_ACTIVITY_BY_TIME]   # карточка на канбане, для всех
+    client_layout: company_contact   # поле «Клиент» в карточке: company_contact, contact_company, company, contact
         # поля — «показывать всегда»; hidden_when_empty: [КОД] — скрывать пустое в просмотре;
         # titles: {CLIENT: Контрагент} — своё название поля в этой карточке
 sections:                         # цифровые рабочие места: код = адрес раздела /page/<код>/
@@ -172,6 +173,12 @@ modules:                          # только d16.*; строки (true → Y
 Личные настройки канбана перекрывают общую — `apply` их удаляет (как у карточки), `plan` называет число
 сотрудников. Подпись поля — прежняя или из окна настройки канбана. Не задан — канбан не трогается (у кого нет
 настройки — поля по умолчанию: название, сумма, последняя активность и её автор).
+
+**Поле «Клиент»** (`client_layout`, только при `features.client`). Что предлагает поле в карточке: компанию и
+контакт (`company_contact` — компания первой, `contact_company`), только компанию (`company`) или только контакт
+(`contact`). Это пункт меню поля «Клиент» в карточке, общая настройка: опция `client_layout` в
+`crm.entity.editor` / `<configId>_common_opts` у пользователя 0 (значения `ClientLayoutType`: 1–4); прочие опции
+там (`client_visible_fields`) `apply` сохраняет. Не задан — не трогается (ядро по умолчанию — контакт и компания).
 
 **Карточка.** Поле — свой код из `fields` или штатное имя редактора (`TITLE`, `ASSIGNED_BY_ID`,
 `OPPORTUNITY_WITH_CURRENCY`…). Задана — переписывается целиком, личные настройки карточки у сотрудников

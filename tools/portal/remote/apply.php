@@ -227,6 +227,8 @@ function portal_apply_op(array $op, int $adminId): true|string
 
         case 'kanban.set':
             return portal_kanban_set($op);
+        case 'client_layout.set':
+            return portal_client_layout_set($op, $adminId);
 
         case 'relation.bind':
         case 'relation.update':
@@ -452,6 +454,22 @@ function portal_requisite_fields_set(array $op): true|string
     }
     $preset->clearCache();
     return true;
+}
+
+/** «Клиент» в карточке: client_layout в общей настройке редактора (прочие её опции сохраняются). */
+function portal_client_layout_set(array $op, int $adminId): true|string
+{
+    global $CACHE_MANAGER;
+    $factory = portal_factory($op['process']);
+    $config = new \Bitrix\Crm\Entity\EntityEditorConfig($factory->getEntityTypeId(), $adminId,
+        \Bitrix\Crm\Entity\EntityEditorConfigScope::COMMON, ['CATEGORY_ID' => portal_category($factory)->getId()]);
+    $name = $config->getConfigId() . '_common_opts';
+    $opts = \CUserOptions::GetOption('crm.entity.editor', $name, [], 0);
+    $opts = is_array($opts) ? $opts : [];
+    $opts['client_layout'] = (string) PortalModel::CLIENT_LAYOUT_IDS[$op['layout']];
+    $CACHE_MANAGER->cleanDir('user_option');
+    return \CUserOptions::SetOption('crm.entity.editor', $name, $opts, true, 0)
+        ? true : "{$op['process']}: режим поля «Клиент» не записан";
 }
 
 /**

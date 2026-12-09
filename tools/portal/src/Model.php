@@ -63,6 +63,15 @@ final class PortalModel
     /** Значение поля в спецификации, которое значит «удалить поле с портала» (поле без данных). */
     public const FIELD_DELETE = 'delete';
 
+    /**
+     * Режим поля «Клиент» в карточке (client_layout) → \Bitrix\Crm\Layout\ClientLayoutType: опция client_layout
+     * общей настройки редактора (crm.entity.editor, <configId>_common_opts, пользователь 0).
+     */
+    public const CLIENT_LAYOUTS = ['company_contact', 'contact_company', 'company', 'contact'];
+    public const CLIENT_LAYOUT_IDS = ['contact_company' => 1, 'company_contact' => 2, 'contact' => 3, 'company' => 4];
+    public const CLIENT_LAYOUT_TITLES = ['company_contact' => 'компания и контакт', 'contact_company' => 'контакт и компания',
+        'company' => 'только компания', 'contact' => 'только контакт'];
+
     /** Поле связи с родителем («Связи → Привязка к элементам CRM»): PARENT_ID_<КОД родителя>, на портале — PARENT_ID_<entityTypeId>. */
     public const PARENT_FIELD_PREFIX = 'PARENT_ID_';
 

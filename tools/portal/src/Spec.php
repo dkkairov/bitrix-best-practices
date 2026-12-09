@@ -317,10 +317,10 @@ final class Spec
         if (!is_array($raw)) {
             $this->error($path, 'ожидается объект {title, features, stages, fields, card}');
             return ['title' => '', 'features' => [], 'stages' => null, 'fields' => [], 'card' => null, 'required_system' => null,
-                'remove_fields' => [], 'parents' => null, 'kanban' => null];
+                'remove_fields' => [], 'parents' => null, 'kanban' => null, 'client_layout' => null];
         }
-        $this->unknownKeys($raw, ['title', 'features', 'stages', 'fields', 'card', 'required_system', 'parents', 'kanban'],
-            $path);
+        $this->unknownKeys($raw, ['title', 'features', 'stages', 'fields', 'card', 'required_system', 'parents', 'kanban',
+            'client_layout'], $path);
         $features = [];
         foreach ((array) ($raw['features'] ?? []) as $key => $value) {
             if (!isset(PortalModel::FEATURES[$key])) {
@@ -368,9 +368,19 @@ final class Spec
             ? $this->requiredSystem($raw['required_system'], "{$path}.required_system") : null;
         $parents = array_key_exists('parents', $raw) ? $this->parents($raw['parents'], "{$path}.parents") : null;
         $kanban = array_key_exists('kanban', $raw) ? $this->kanban($raw['kanban'], "{$path}.kanban") : null;
+        $clientLayout = null;
+        if (array_key_exists('client_layout', $raw)) {
+            if (!in_array($raw['client_layout'], PortalModel::CLIENT_LAYOUTS, true)) {
+                $this->error("{$path}.client_layout", 'ожидается ' . implode(', ', PortalModel::CLIENT_LAYOUTS));
+            } elseif (($features['client'] ?? false) !== true) {
+                $this->error("{$path}.client_layout", 'поле «Клиент» выключено (features.client)');
+            } else {
+                $clientLayout = $raw['client_layout'];
+            }
+        }
         return ['title' => $this->text($raw['title'] ?? null, "{$path}.title"), 'features' => $features,
             'stages' => $stages, 'fields' => $fields, 'card' => $card, 'required_system' => $required,
-            'remove_fields' => $remove, 'parents' => $parents, 'kanban' => $kanban];
+            'remove_fields' => $remove, 'parents' => $parents, 'kanban' => $kanban, 'client_layout' => $clientLayout];
     }
 
     /** Поля карточки канбана по порядку (общая настройка «для всех»): свой код, PARENT_ID_<КОД> или штатное имя. */
@@ -1057,7 +1067,7 @@ final class Spec
             }
         }
         foreach ($doc['smart_processes'] ?? [] as $code => $type) {
-            foreach (['stages', 'card', 'required_system', 'parents', 'kanban'] as $key) {
+            foreach (['stages', 'card', 'required_system', 'parents', 'kanban', 'client_layout'] as $key) {
                 if (($type[$key] ?? null) === null) {
                     unset($doc['smart_processes'][$code][$key]);
                 }

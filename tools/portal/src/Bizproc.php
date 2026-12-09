@@ -68,8 +68,14 @@ final class Bizproc
                 throw new PortalException("bizproc.templates.{$code}.file: нет файла {$full}");
             }
             $text = (string) file_get_contents($full);
-            $raw['bizproc']['templates'][$code]['spec'] = Spec::parse($text,
-                str_ends_with(strtolower($full), '.json') ? 'json' : 'yaml');
+            $spec = Spec::parse($text, str_ends_with(strtolower($full), '.json') ? 'json' : 'yaml');
+            // фрагменты (use/imports) раскрываются при чтении: дальше шаблон — обычные шаги
+            try {
+                $spec = Fragments::expand($spec, dirname($full));
+            } catch (BptException $e) {
+                throw new PortalException("bizproc.templates.{$code}.file: " . $e->getMessage());
+            }
+            $raw['bizproc']['templates'][$code]['spec'] = $spec;
         }
         return $raw;
     }

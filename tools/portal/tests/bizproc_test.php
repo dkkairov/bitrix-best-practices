@@ -236,6 +236,26 @@ test('bizproc: файл шаблона подставляется относит
     rmdir($dir);
 });
 
+test('bizproc: фрагменты в файле шаблона раскрываются при загрузке, imports — от файла шаблона', function () {
+    $dir = sys_get_temp_dir() . '/portal-bizproc-frag-' . getmypid();
+    @mkdir($dir . '/bp', 0777, true);
+    file_put_contents("{$dir}/bp/lib.yaml", 'fragments:' . "\n" . '  to_stage:' . "\n" . '    params: {stage: стадия}' . "\n"
+        . '    body: [{change_stage: {title: "В ${stage}", TargetStatus: "{{stage:${stage}}}"}}]' . "\n");
+    file_put_contents("{$dir}/bp/t.yaml", "imports: [lib.yaml]\nsteps:\n  - use: to_stage\n    with: {stage: PAID}\n");
+    file_put_contents("{$dir}/portal.yaml", bizprocSpecYaml("bizproc:\n  templates:\n    TEST_FILE: {process: TEST_REQUESTS, name: Из файла, file: bp/t.yaml}\n"));
+    $spec = Spec::normalize(Spec::load("{$dir}/portal.yaml"));
+    $tpl = $spec['bizproc']['templates']['TEST_FILE']['spec'];
+    assertSame([['change_stage' => ['title' => 'В PAID', 'TargetStatus' => '{{stage:PAID}}']]], $tpl['steps']);
+    assertTrue(!isset($tpl['imports']) && !isset($tpl['fragments']), 'библиотеки в шаблоне не остаются');
+    file_put_contents("{$dir}/bp/t.yaml", "imports: [lib.yaml]\nsteps:\n  - use: to_stag\n");
+    assertThrows(fn () => Spec::load("{$dir}/portal.yaml"), 'неизвестный фрагмент', 'опечатка в имени — ошибка загрузки');
+    foreach (['bp/lib.yaml', 'bp/t.yaml', 'portal.yaml'] as $file) {
+        unlink("{$dir}/{$file}");
+    }
+    rmdir("{$dir}/bp");
+    rmdir($dir);
+});
+
 test('bizproc: шаблон из дизайнера без пустого EditorComment у корня — содержимое то же', function () {
     $spec = specFromYaml(bizprocSpecYaml());
     $portal = bizprocPortal($spec);

@@ -8,7 +8,7 @@ provenance: mixed
 verified: "2026-09-22 / коробка, bizproc 26.1075.0, crm 26.800.0, tasks 26.300.100: спецификация собрана tools/bpt, импортирована, пройдены все ветки — согласовали, отклонили и доработали, три отказа, срок истёк"
 tags: [бизнес-процессы, согласование, утверждение, доработка, цикл, таймаут, типовой-процесс]
 sources: ["[[source-course57-actions-core]]", "[[source-course57-actions-notify-other]]", "[[source-course57-examples]]"]
-related: ["[[checklist-bizproc-template-review]]", "[[concept-bizproc-activity-catalog]]", "[[pattern-bizproc-ai-assisted-generation]]", "[[antipattern-bizproc-hardcoded-portal-ids]]", "[[recipe-bizproc-request-intake]]", "[[concept-bizproc-expressions]]"]
+related: ["[[pattern-bizproc-approval-starts-without-role]]", "[[checklist-bizproc-template-review]]", "[[concept-bizproc-activity-catalog]]", "[[pattern-bizproc-ai-assisted-generation]]", "[[antipattern-bizproc-hardcoded-portal-ids]]", "[[recipe-bizproc-request-intake]]", "[[concept-bizproc-expressions]]"]
 aliases: []
 updated: "2026-12-01"
 ---

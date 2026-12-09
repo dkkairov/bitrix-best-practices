@@ -69,6 +69,7 @@
 - [[pattern-crm-stage-colors|Цвет стадии — по типу стадии, одна палитра на портал]] · CRM · both
 - [[pattern-robots-vs-bizproc-decision|Роботы/триггеры vs бизнес-процессы]] · Бизнес-процессы · both
 - [[pattern-bizproc-roles-from-project-card|Роли процесса — из карточки проекта, а не из шаблона]] · Бизнес-процессы · both · проверено на коробке
+- [[pattern-bizproc-approval-starts-without-role|Согласование начинается всегда: пустая роль не останавливает процесс]] · Бизнес-процессы · both
 - [[pattern-bizproc-ai-assisted-generation|AI-генерация БП: агент проектирует, код собирает]] · Бизнес-процессы · both · черновик
 - [[pattern-rest-webhooks-and-events|Вебхуки и события для интеграций]] · REST · both
 - [[pattern-events-over-core-modification|Расширение через события]] · Разработка · box

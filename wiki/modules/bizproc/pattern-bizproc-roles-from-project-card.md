@@ -7,9 +7,9 @@ status: verified
 provenance: mixed
 verified: "2026-09-23 / коробка, bizproc 26.1075.0, crm 26.800.0: смарт-процессы «Заявки» и «Проекты» на стенде, пять процессов с этим приёмом прогнаны сценариями до конца. Облако не проверяли — действие штатное, но поведение там не сверяли; раздел «в карточку при создании» — 2026-12-06 / коробка Tasqaz, шаблон заказчика"
 tags: [бизнес-процессы, роли, смарт-процесс, проекты, тиражирование, согласование]
-related: ["[[antipattern-bizproc-hardcoded-portal-ids]]", "[[concept-bizproc-activity-catalog]]", "[[entity-smart-process]]", "[[pattern-bizproc-ai-assisted-generation]]", "[[recipe-bizproc-approval-route]]", "[[concept-bizproc-bpt-format]]"]
+related: ["[[pattern-bizproc-approval-starts-without-role]]", "[[antipattern-bizproc-hardcoded-portal-ids]]", "[[concept-bizproc-activity-catalog]]", "[[entity-smart-process]]", "[[pattern-bizproc-ai-assisted-generation]]", "[[recipe-bizproc-approval-route]]", "[[concept-bizproc-bpt-format]]"]
 aliases: []
-updated: "2026-12-06"
+updated: "2026-12-09"
 ---
 
 # Роли процесса — из карточки проекта, а не из шаблона
@@ -98,8 +98,9 @@ updated: "2026-12-06"
 
 - **Пустая привязка роняет процесс.** Если у документа не заполнен проект (или у проекта — поле
   роли), действие завершается ошибкой «не найдено ни одного элемента», и процесс останавливается
-  на первом шаге. Решайте явно: обязательное поле привязки в карточке, ветка-проверка перед
-  чтением или осознанный отказ (тогда это вопрос заказчику, а не умолчание).
+  на первом шаге. Правило: согласование начинается всегда — пустая роль уходит запасному
+  исполнителю или пропускается с отметкой, а обязательное делают штатной обязательностью поля
+  ([[pattern-bizproc-approval-starts-without-role]]).
 - **Роль в константе шаблона** вместо карточки: смена сотрудника — правка шаблона на каждом
   портале, а в выгрузке появляются зашитые ID — см. [[antipattern-bizproc-hardcoded-portal-ids]].
 - **Чтение роли в каждой ветке.** Достаточно одного шага в начале: результат доступен дальше по

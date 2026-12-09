@@ -597,9 +597,10 @@ return [
             'shape'    => 'leaf',
             'props'    => [
                 'Role'     => ['type' => 'str', 'required' => true, 'note' => 'подпись роли в листе: «Руководитель проекта»…'],
-                'Approver' => ['type' => 'expr', 'required' => true, 'note' => '{=@задание:LastApprover} — кто ответил'],
-                'Decision' => ['type' => 'str', 'required' => true, 'values' => ['Y', 'N'], 'options' => [
-                    'Y' => 'согласовано (ветка «да»)', 'N' => 'отклонено (ветка «нет»)']],
+                'Approver' => ['type' => 'expr', 'default' => '', 'note' => '{=@задание:LastApprover} — кто ответил; для Y/N обязателен, для S не нужен'],
+                'Decision' => ['type' => 'str', 'required' => true, 'values' => ['Y', 'N', 'S'], 'options' => [
+                    'Y' => 'согласовано (ветка «да»)', 'N' => 'отклонено (ветка «нет»)',
+                    'S' => 'роль не назначена — шаг пропущен (d16.approval 0.1.5)']],
                 'Comment'  => ['type' => 'text', 'default' => '', 'note' => '{=@задание:LastApproverComment}'],
             ],
             'returns'  => ['Round', 'RejectedRounds', 'ErrorText'],

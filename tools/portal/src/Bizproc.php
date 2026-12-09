@@ -253,7 +253,8 @@ final class Bizproc
                 }
                 $fields = [];
                 foreach (array_keys($have['fields']) as $field) {
-                    $fields[$field] = PortalModel::ufName((int) $have['ids']['type_id'], $field);
+                    // код поля из цифр (поле, заведённое на портале вручную) PHP делает ключом-числом
+                    $fields[$field] = PortalModel::ufName((int) $have['ids']['type_id'], (string) $field);
                 }
                 $types[$code] = ['etid' => (int) $have['ids']['entity_type_id'], 'prefix' => (string) $have['ids']['stage_prefix'],
                     'stages' => array_column($have['stages'], 'code'), 'fields' => $fields,

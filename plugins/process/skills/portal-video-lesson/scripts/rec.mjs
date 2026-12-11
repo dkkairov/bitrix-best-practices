@@ -21,12 +21,14 @@ const CFG = {
   junkAny: LESSON.junkAny || '',                             // те же списки, совпадение в любом месте (настоящие данные клиента на стенде)
   hide: LESSON.hide || 'мобильном приложении|стали удобнее|Добавьте описание для стадии',   // промо-попапы по тексту
   hideSelectors: LESSON.hideSelectors || ['.crm-tracking-entity-details-banner'],
+  chatAllow: LESSON.chatAllow || '',                         // мессенджер: какие чаты списка оставить (учебные роли), остальные скрыть
 };
 
 // Скрипт во всех фреймах (и в слайдерах): маскировка названий, скрытие мусора и промо.
 const INIT = `(() => {
   const CFG = ${JSON.stringify(CFG)};
   const JUNK = new RegExp(CFG.junk), HIDE = new RegExp(CFG.hide), ANY = CFG.junkAny ? new RegExp(CFG.junkAny, 'i') : null;
+  const CHAT = CFG.chatAllow ? new RegExp(CFG.chatAllow) : null;
   const firsts = CFG.mask.map(([a]) => a);
   const fix = (root) => {
     if (firsts.length) {
@@ -34,7 +36,9 @@ const INIT = `(() => {
       let n; while ((n = w.nextNode())) {
         let v = n.nodeValue; if (!v || !firsts.some((a) => v.includes(a))) continue;
         for (const [a, b] of CFG.mask) v = v.split(a).join(b);
-        n.nodeValue = v;
+        // та же строка — не писать: запись даёт мутацию characterData → fix → снова запись (вечный цикл, страница
+        // виснет); так бывает, если замена содержит исходную строку или проверка шире замен
+        if (v !== n.nodeValue) n.nodeValue = v;
       }
       let t = document.title; for (const [a, b] of CFG.mask) t = t.split(a).join(b); if (t !== document.title) document.title = t;
     }
@@ -44,6 +48,11 @@ const INIT = `(() => {
     document.querySelectorAll('.ui-selector-item-box, .ui-dropdown-item').forEach((el) => {
       const t = (el.textContent || '').trim();
       if (JUNK.test(t) || (ANY && ANY.test(t))) el.setAttribute('data-vhide', '1');
+    });
+    // мессенджер: в списке чатов — только учебные роли; сотрудники стенда с обычными именами в кадр не попадают
+    if (CHAT) document.querySelectorAll('.bx-im-list-recent-item__wrap').forEach((el) => {
+      const t = ((el.querySelector('.bx-im-chat-title__text') || {}).textContent || '').trim();
+      if (t && !CHAT.test(t)) el.setAttribute('data-vhide', '1');
     });
     // промо и баннеры: помечаем атрибутом, прячет CSS с !important — портал показывает их inline-стилем, тоже с !important,
     // поэтому кроме display ещё visibility/opacity

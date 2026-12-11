@@ -24,7 +24,10 @@ async def main():
         parts, t, sents = [], 0.0, []
         for i, txt in enumerate(s['text']):
             f = AUD / f"{s['id']}_{i:02d}.mp3"
-            variants = sorted(((f"{r:+d}%", f"{q:+d}Hz") for r in range(-4,5) for q in range(-4,5)), key=lambda v: abs(int(v[0][:-1]))*1.5+abs(int(v[1][:-2])))
+            # базовая скорость — narration.json «rate» ("+20%" — на 20 % быстрее); неслышные сдвиги ±4 % вокруг неё — обход
+            # сбоев сервиса (раньше перебор шёл вокруг 0 и «rate» не действовал)
+            base = int(str(d.get('rate', '+0%')).strip().rstrip('%') or 0)
+            variants = sorted(((f"{base+r:+d}%", f"{q:+d}Hz") for r in range(-4,5) for q in range(-4,5)), key=lambda v: abs(int(v[0][:-1])-base)*1.5+abs(int(v[1][:-2])))
             for attempt, (rate, pitch) in enumerate(variants * 3):
                 if f.exists() and f.stat().st_size > 1000: break
                 part = f.with_name(f.stem + f'.{os.getpid()}.part')

@@ -11,6 +11,7 @@
   "junk": "^(TEST |Демо|S\\d)",
   "hide": "мобильном приложении|стали удобнее|Добавьте описание для стадии",
   "hideSelectors": [".crm-tracking-entity-details-banner"],
+  "chatAllow": "(Сотрудник|Руководитель|Техдиректор|Финдиректор|Гендиректор|Казначей|Заметки|Общий чат)\\s*$",
   "warmup": ["/page/finansy/platezhi/", "/page/finansy/reestry_platezhey/", "/bizproc/userprocesses/"],
   "playlist": [
     ["slide-s01", "s01"], ["slide-s02", "s02"],
